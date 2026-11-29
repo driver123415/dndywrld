@@ -1,10 +1,11 @@
 -- ==============================================================================
--- 👁️ AUTO-DISCOVER MONSTER v4.4 (AUTO-LOAD + DYNAMIC RESEARCH + NEW HUD PATH)
--- + MULTI-TELEPORT ENGINE + SMART MINIMIZE + SAFE CLEANUP 👁️
+-- 👁️ AUTO-DISCOVER MONSTER v4.5 (INSTANT-FIRST + DIODA FREEFALL BYPASS + PANIC RETRY)
+-- + REV 34 ENGINE (FREEFALL BYPASS, UNDER-FLOOR ARC, DUAL-SPEED WALKSIM)
+-- + AUTO-LOAD + AUTO-EVENT + DYNAMIC RESEARCH + NEW HUD PATH + SAFE CLEANUP 👁️
 -- ==============================================================================
 
 -- ==============================================================================
--- [SECTION 0] SMART AUTO-WAIT (PENGGANTI task.wait(60))
+-- [SECTION 0] SMART AUTO-WAIT
 -- Menunggu game loaded, karakter spawn, PlayerData.Research & Elevator/HUD siap
 -- ==============================================================================
 if not game:IsLoaded() then
@@ -28,11 +29,9 @@ end
 local userId = tostring(player.UserId)
 
 local function waitUntilReadyInMatch()
-    -- 1. Tunggu Character & HumanoidRootPart
     local char = player.Character or player.CharacterAdded:Wait()
     char:WaitForChild("HumanoidRootPart", 15)
 
-    -- 2. Tunggu ReplicatedStorage.PlayerData[userId].Research tersedia
     local pd = ReplicatedStorage:WaitForChild("PlayerData", 30)
     if pd then
         local uf = pd:WaitForChild(userId, 30)
@@ -41,7 +40,6 @@ local function waitUntilReadyInMatch()
         end
     end
 
-    -- 3. Tunggu match siap (Elevator / CurrentRoom / HUD FloorStatus sudah ter-load)
     local startWait = os.clock()
     while (os.clock() - startWait) < 60 do
         local pGui        = player:FindFirstChild("PlayerGui")
@@ -62,60 +60,74 @@ local function waitUntilReadyInMatch()
         task.wait(0.5)
     end
 
-    -- Jeda singkat untuk stabilisasi posisi awal di dalam elevator
     task.wait(1.5)
 end
 
 waitUntilReadyInMatch()
 
 -- ==============================================================================
--- [SECTION 1] CONFIGURATION (PENGATURAN UTAMA DI BAGIAN ATAS)
+-- [SECTION 1] CONFIGURATION (PENGATURAN UTAMA)
 -- ==============================================================================
 local Config = {
-    AutoStart = true,              -- true = langsung aktif memantau saat script dijalankan
-    AutoMinimize = true,           -- true = kondisi awal GUI langsung ter-minimize | false = terbuka penuh
+    AutoStart      = true,         -- true = langsung aktif memantau saat script dijalankan
+    AutoMinimize   = true,         -- true = kondisi awal GUI langsung ter-minimize | false = terbuka penuh
+    AutoEvent      = true,         -- true = kondisi awal EVENT langsung ON | false = EVENT OFF
     ConsoleCommand = true,         -- true = tampilkan log di Console (F9) | false = sembunyikan
 
+    -- ==========================================================================
+    -- [ENGINE TELEPORT REV 34: INSTANT-FIRST + AUTO ESCALATION FREEFALL/WALKSIM]
+    -- Pilihan Mode:
+    --   "Instant"  -> Instant TP dulu di awal; otomatis ganti ke Freefall Bypass -> WalkSim
+    --                 jika rollback, SpottedEye tidak muncul, atau target masuk BypassFirstMonsters
+    --   "Freefall" -> Langsung pakai Rev 34 Freefall Bypass untuk semua monster (fallback WalkSim)
+    --   "Tween"    -> Langsung pakai Dual-Speed WalkSim / Tween (3.50 / 1.05)
+    -- ==========================================================================
     Teleport = {
-        Mode = "Instant",          -- Pilih: "Instant", "Tween", atau "HybridY"
-        TweenSpeed = 3.50,         -- Kecepatan gerak saat area terbuka (Mode Tween)
-        NoClipTweenSpeed = 1.05,   -- Kecepatan otomatis direm saat menembus tembok/collider
-        HybridMinDistance = 75,    -- Jarak minimal (studs) untuk loncatan HybridY
-        HybridBypassY = -241,      -- Koordinat Y bawah tanah untuk metode HybridY
-        HybridBypassDelay = 0.40,  -- Waktu tunggu (detik) di koordinat Y sebelum loncat ke tujuan
+        Mode                 = "Instant",
+        BypassFirstMonsters  = { "DiodaMonster" }, -- Monster yang langsung skip Instant TP & pakai Freefall Bypass sejak percobaan ke-1
+        TweenSpeed           = 3.50,               -- Kecepatan jalan bebas (WalkSim / Tween)
+        NoClipTweenSpeed     = 1.05,               -- Kecepatan otomatis direm saat menembus tembok/collider
+        FreefallDropDepth    = 14,                 -- Kedalaman tembus lantai (studs) sebelum Freefall
+        FreefallDropSpeed    = 1.25,               -- Multiplier kecepatan Tween saat turun tembus lantai
+        FreefallBypassDelay  = 0.26,               -- Durasi tahan state Freefall sebelum Instant TP ke target
+        UseUnderFloorArcHide = true,               -- true = kabur ke Safe Box pakai lengkungan bawah lantai (Rev 34)
+        HideArcDepth         = 8.5,                -- Kedalaman puncak lengkungan bawah lantai (studs)
+        HideArcSpeed         = 1.65,               -- Kecepatan lengkungan bawah lantai
     },
 
     TriggerRules = {
-        Mode = "MachineCount",     -- Pilih: "PanicTime", "MachineCount", "Either", atau "Always"
-        MinMachinesCompleted = 2,  -- Jumlah minimal mesin selesai jika memilih "MachineCount" / "Either"
+        Mode                 = "MachineCount", -- Pilih: "PanicTime", "MachineCount", "Either", atau "Always"
+        MinMachinesCompleted = 2,              -- Minimal mesin selesai untuk mode "MachineCount" / "Either"
     },
 
     SafePlace = {
-        Mode = "ThickCollider",    -- Pilih: "ThickCollider" atau "RealElevator"
-        MinHideThickness = 3.5,    -- Ketebalan minimal (studs X & Z) agar Collider dianggap tebal & aman
-        HoldAfterHitSeconds = 0.8, -- Tahan posisi sebentar di tengah Collider usai Hit & Run, lalu lepas
+        Mode                = "ThickCollider", -- Pilih: "ThickCollider" atau "RealElevator"
+        MinHideThickness    = 3.5,             -- Ketebalan minimal Collider (studs X & Z)
+        HoldAfterHitSeconds = 0.8,             -- Tahan sebentar di tengah Collider usai Hit & Run lalu lepas
     },
 
     ElevatorSafety = {
-        AlwaysLockInElevatorOnPanic = false, -- false = JANGAN PERNAH teleport ke lift saat Panic Time
-        OneTimeTeleportOnly = true,          -- true = cukup 1x teleport ke Real Elevator per lantai
-        PanicDeadlineSeconds = 7,            -- Hanya aktif jika AlwaysLockInElevatorOnPanic = true
-        CabinInwardDepth = 8.0,              -- Jarak masuk ke dalam kabin lift di belakang DoorHitbox
-        MaxAllowedDrift = 5.5,               -- Hanya dipakai jika OneTimeTeleportOnly = false
+        AlwaysLockInElevatorOnPanic = false, -- false = jangan pernah paksa teleport ke lift saat Panic Time
+        OneTimeTeleportOnly         = true,  -- true = cukup 1x teleport ke Real Elevator per lantai
+        PanicDeadlineSeconds        = 7,     -- Hanya aktif jika AlwaysLockInElevatorOnPanic = true
+        CabinInwardDepth            = 8.0,   -- Jarak masuk ke kabin lift di belakang DoorHitbox
+        MaxAllowedDrift             = 5.5,   -- Hanya dipakai jika OneTimeTeleportOnly = false
     },
 
     Discover = {
-        DistanceToMonster = 15,      -- Jarak aman menatap monster saat Hit & Run (studs)
-        HeightOffset = 3,            -- Offset ketinggian saat menatap monster (studs)
-        MaxWaitSeconds = 3.5,        -- Waktu maksimal (detik) menatap 1 monster sebelum ngungsi
-        MaxAttemptsPerFloor = 2,     -- Maksimal percobaan per monster di 1 lantai jika gagal discover
-        TargetMaxPercent = 99,       -- 0 = hanya kejar yang 0% | Ubah ke 99 untuk semua yang < 100%
-        IncludeEventMonsters = true, -- true = ikutkan Monster Event | false = abaikan Monster Event
-        SkipPassiveMonsters = true,  -- true = lewati monster pasif/khusus yang tidak bisa ditatap biasa
-        EncounterMinDelta = 5,       -- Kenaikan minimal (+5%/+10%) agar dianggap Encounter manual, bukan kapsul (+1%/+2%)
+        DistanceToMonster    = 15,   -- Jarak aman menatap monster saat Hit & Run (studs)
+        HeightOffset         = 3,    -- Offset ketinggian saat menatap monster (studs)
+        MaxWaitSeconds       = 3.5,  -- Waktu maksimal menatap 1 monster sebelum mundur
+        MaxAttemptsPerFloor  = 2,    -- Maksimal percobaan per monster saat fase normal (sebelum Panic Time)
+        RetryOnPanicTime     = true, -- true = jika gagal discover di fase normal, ulangi lagi otomatis saat Panic Time!
+        PanicMaxAttempts     = 2,    -- Maksimal percobaan ulang khusus saat Panic Time
+        TargetMaxPercent     = 99,   -- 0 = hanya kejar 0% | 99 = kejar semua yang belum 100%
+        IncludeEventMonsters = true, -- Otomatis disinkronkan dengan Config.AutoEvent di atas
+        SkipPassiveMonsters  = true, -- true = lewati monster pasif/khusus
+        EncounterMinDelta    = 5,    -- Kenaikan minimal (+5%/+10%) agar dianggap Encounter manual, bukan kapsul (+1%/+2%)
     },
-    -- Daftar dasar agar monster yang masih 0% (belum ada di folder Research) tetap muncul di list
-    -- Monster update baru di luar daftar ini tetap otomatis terdeteksi dari Research & lantai aktif
+
+    -- Daftar dasar agar monster yang masih 0% (belum ada di folder Research) tetap tampil di GUI
     StandardMonsters = {
         "AstroMonster", "BlottMonster", "BoxtenMonster", "BrightneyMonster",
         "BrushaMonster", "ConnieMonster", "CosmoMonster", "FinnMonster",
@@ -126,55 +138,61 @@ local Config = {
         "ToodlesMonster", "VeeMonster", "WaxwellMonster", "YattaMonster"
     },
 
-    -- Penanda kategori "Event" + daftar dasar Event yang masih 0%
     EventMonsters = {
         "BassieMonster", "BobetteMonster", "CoalMonster", "CocoaMonster",
         "EclipseMonster", "EggsonMonster", "FlyteMonster", "GingerMonster",
         "GourdyMonster", "RibeccaMonster", "RudieMonster", "SoulvesterMonster"
     },
 
-    -- Hanya dipakai sebagai penanda kategori "Lethal" (daftar monster diambil OTOMATIS dari PlayerData.Research)
     LethalMonsters = {
         "DyleMonster", "DandyMonster", "DiodaMonster", "DessaMonster"
     },
 
-    -- Monster bermekanik pasif/khusus (tidak bisa di-discover hanya dengan ditatap dari 15 studs)
     PassiveMonsters = {
         "RodgerMonster", "RazzleDazzleMonster", "ConnieMonster"
     }
 }
 
--- Lookup table cepat untuk kategori Event, Lethal & Passive
-local EventMonsterSet = {}
-for _, mName in ipairs(Config.EventMonsters) do
-    EventMonsterSet[mName] = true
+-- Sinkronkan kondisi awal EVENT dari Config.AutoEvent
+if Config.AutoEvent ~= nil then
+    Config.Discover.IncludeEventMonsters = Config.AutoEvent
 end
+
+-- Lookup tables cepat
+local EventMonsterSet = {}
+for _, mName in ipairs(Config.EventMonsters) do EventMonsterSet[mName] = true end
 
 local LethalMonsterSet = {}
-for _, mName in ipairs(Config.LethalMonsters) do
-    LethalMonsterSet[mName] = true
-end
+for _, mName in ipairs(Config.LethalMonsters) do LethalMonsterSet[mName] = true end
 
 local PassiveMonsterSet = {}
-for _, mName in ipairs(Config.PassiveMonsters) do
-    PassiveMonsterSet[mName] = true
-end
+for _, mName in ipairs(Config.PassiveMonsters) do PassiveMonsterSet[mName] = true end
+
+local BypassFirstSet = {}
+for _, mName in ipairs(Config.Teleport.BypassFirstMonsters or {}) do BypassFirstSet[mName] = true end
 
 -- ==============================================================================
--- [SECTION 2] RUNTIME VARIABLES
+-- [SECTION 2] RUNTIME VARIABLES & SAFE CLEANUP
 -- ==============================================================================
 local character = player.Character
 local rootPart  = character and character:FindFirstChild("HumanoidRootPart")
 
 local DEFAULT_GRAVITY = (Workspace.Gravity > 10) and Workspace.Gravity or 196.2
+local WALKSIM_BIND_NAME = "_AutoDiscoverWalkSim"
 
 local isScriptDestroyed           = false
 local isAutoDiscovering           = false
 local isMinimized                 = (Config.AutoMinimize == true)
 local abortCurrentMovement        = false
 local hasEnteredElevatorThisFloor = false
+local isDoingFreefallBypass       = false
+local forceCharNoClip             = false
 local activeLoopId                = 0
+local walkSimToken                = 0
 local activeTween                 = nil
+local savedOrigWalkSpeed          = nil
+local lastValidFloorY             = nil
+local lastFreefallSuccessClock    = 0
 local currentStatusText           = "IDLE (NONAKTIF)"
 local currentMapInstance          = nil
 local cachedRealElevCF            = nil
@@ -182,17 +200,23 @@ local cachedRealElevRoom          = nil
 local lastColliderScanClock       = 0
 local lastColliderScanRoom        = nil
 
-local cachedCharParts       = {}
-local cachedAllCols         = {}
-local cachedHideCols        = {}
-local tempHideCollideStates = {}
-local activeHoldConns       = {}
-local runtimeConnections    = {}
-local currentSafePlatform   = nil
-local discoveredThisFloor   = {} -- [monsterName] = true (selesai di lantai ini)
-local attemptsThisFloor     = {} -- [monsterName] = jumlah percobaan gagal di lantai ini
-local lastKnownResearch     = {} -- Pelacak kenaikan Research manual per monster
-local hasInitResearchSnap   = false
+local cachedCharParts        = {}
+local cachedAllCols          = {}
+local cachedHideCols         = {}
+local tempHideCollideStates  = setmetatable({}, { __mode = "k" })
+local tempFloorCollideStates = setmetatable({}, { __mode = "k" })
+local activeHoldConns        = {}
+local runtimeConnections     = {}
+local currentSafePlatform    = nil
+
+-- Pelacakan per lantai (dipisah antara sukses permanen vs gagal sementara sebelum Panic Time)
+local discoveredThisFloor         = {} -- [monsterName] = true (terkonfirmasi sukses atau habis kuota Panic)
+local skippedUntilPanicThisFloor  = {} -- [monsterName] = true (gagal di fase normal, tunggu Panic Time!)
+local attemptsThisFloor           = {} -- [monsterName] = jumlah percobaan gagal di fase saat ini
+local isPanicRetryMonster         = {} -- [monsterName] = true (sedang masuk sesi retry Panic Time)
+local panicRetryUnlockedThisFloor = false
+local lastKnownResearch           = {}
+local hasInitResearchSnap         = false
 
 local guiFilterMode = ((Config.Discover.TargetMaxPercent or 0) > 0) and "INCOMPLETE" or "ZERO"
 
@@ -204,6 +228,13 @@ end
 
 local function restoreNormalGravity()
     Workspace.Gravity = DEFAULT_GRAVITY
+end
+
+local function restoreOriginalWalkSpeed()
+    local hum = character and character:FindFirstChildOfClass("Humanoid")
+    if hum and hum.Parent and savedOrigWalkSpeed then
+        hum.WalkSpeed = savedOrigWalkSpeed
+    end
 end
 
 local function rebuildCharPartCache(c)
@@ -223,6 +254,10 @@ local charAddedConn = player.CharacterAdded:Connect(function(c)
     character = c
     rootPart  = c:WaitForChild("HumanoidRootPart", 10)
     rebuildCharPartCache(c)
+    savedOrigWalkSpeed          = nil
+    lastValidFloorY             = nil
+    isDoingFreefallBypass       = false
+    forceCharNoClip             = false
     restoreNormalGravity()
     hasEnteredElevatorThisFloor = false
 end)
@@ -230,7 +265,7 @@ table.insert(runtimeConnections, charAddedConn)
 
 local steppedNoClipConn = RunService.Stepped:Connect(function()
     if isScriptDestroyed then return end
-    if isAutoDiscovering and character then
+    if (isAutoDiscovering or forceCharNoClip) and character then
         for i = 1, #cachedCharParts do
             local part = cachedCharParts[i]
             if part and part.Parent and part.CanCollide then
@@ -252,8 +287,11 @@ local function getMap()
         cachedRealElevCF            = nil
         cachedRealElevRoom          = nil
         hasEnteredElevatorThisFloor = false
+        panicRetryUnlockedThisFloor = false
         table.clear(discoveredThisFloor)
+        table.clear(skippedUntilPanicThisFloor)
         table.clear(attemptsThisFloor)
+        table.clear(isPanicRetryMonster)
     end
     return m
 end
@@ -297,10 +335,15 @@ local function getWorldBoxSize(part)
 end
 
 local function getSafeWalkY(referenceY)
-    if rootPart and rootPart.Position.Y > -50 and rootPart.Position.Y < 200 then
-        return rootPart.Position.Y
+    if rootPart and not isDoingFreefallBypass and rootPart.Position.Y > -50 and rootPart.Position.Y < 200 then
+        local hum = character and character:FindFirstChildOfClass("Humanoid")
+        local st  = hum and hum:GetState()
+        if st ~= Enum.HumanoidStateType.Freefall and math.abs(rootPart.AssemblyLinearVelocity.Y) < 5 then
+            lastValidFloorY = rootPart.Position.Y
+        end
+        return lastValidFloorY or rootPart.Position.Y
     end
-    return referenceY or 100
+    return referenceY or lastValidFloorY or 100
 end
 
 local function isFloorPart(p)
@@ -363,7 +406,7 @@ local function getMachineProgress()
         end
     end
 
-    -- Fallback 2: SpectatorGui (jika player sedang spectate)
+    -- Fallback 2: SpectatorGui
     local pGui = player:FindFirstChild("PlayerGui")
     if pGui then
         local specGui  = pGui:FindFirstChild("SpectatorGui")
@@ -382,7 +425,6 @@ local function getMachineProgress()
 end
 
 local function getElevatorCountdownSeconds()
-    -- Primary: Path HUD terbaru -> 'Quickly! Elevator leaves in 25 seconds!'
     local machineLbl = getFloorStatusChild("MachineCount")
     if machineLbl and machineLbl:IsA("TextLabel") and machineLbl.Visible then
         local textLower = string.lower(machineLbl.Text)
@@ -393,7 +435,6 @@ local function getElevatorCountdownSeconds()
         end
     end
 
-    -- Fallback: Path UI lama (antisipasi jika ada mode/spectate yang masih pakai TopBar)
     local pGui = player:FindFirstChild("PlayerGui")
     if not pGui then return nil end
 
@@ -481,7 +522,8 @@ local function isTriggerConditionMet()
 end
 
 -- ==============================================================================
--- [SECTION 4] COLLIDER SAFEPLACE, MULTI-TELEPORT & REAL ELEVATOR ENGINE
+-- [SECTION 4] COLLIDER SAFEPLACE & REV 34 TELEPORT ENGINE
+-- (INSTANT-FIRST + FREEFALL BYPASS + UNDER-FLOOR ARC + DUAL-SPEED WALKSIM)
 -- ==============================================================================
 local function clearAllServerSyncedHolds()
     for _, c in ipairs(activeHoldConns) do
@@ -548,7 +590,8 @@ local function isValidThickHideCollider(col)
     while parent and parent ~= Workspace and parent.Name ~= "CurrentRoom" do
         local pn = parent.Name:lower()
         if pn:find("wall") or pn:find("window") or pn:find("door") or pn:find("railing")
-           or pn:find("fence") or pn:find("barrier") or pn:find("border") or pn:find("pillar") then
+           or pn:find("fence") or pn:find("barrier") or pn:find("border") or pn:find("pillar")
+           or pn:find("carpet") or pn:find("rug") or pn:find("floor") or pn:find("stage") then
             return false
         end
         parent = parent.Parent
@@ -558,7 +601,10 @@ local function isValidThickHideCollider(col)
     local minHoriz = math.min(wSize.X, wSize.Z)
     local maxHoriz = math.max(wSize.X, wSize.Z)
 
-    if minHoriz < (Config.SafePlace.MinHideThickness or 3.5) then
+    if minHoriz < (Config.SafePlace.MinHideThickness or 3.5) or maxHoriz > 45 then
+        return false
+    end
+    if wSize.Y < 4.0 then
         return false
     end
     if (maxHoriz / math.max(minHoriz, 0.1)) > 5.5 and minHoriz < 4.5 then
@@ -632,6 +678,39 @@ local function setTargetColliderPassable(targetCol, passable)
     end
 end
 
+-- Membuka collision lantai tepat di bawah karakter untuk Rev 34 Freefall Bypass & Under-Floor Arc
+local function setFloorBelowPassable(originPos, passable)
+    if passable and originPos then
+        forceCharNoClip = true
+        local ok, parts = pcall(function()
+            local ovParams = OverlapParams.new()
+            ovParams.FilterType = Enum.RaycastFilterType.Exclude
+            ovParams.FilterDescendantsInstances = { character }
+            return Workspace:GetPartBoundsInBox(
+                CFrame.new(originPos.X, originPos.Y - 10, originPos.Z),
+                Vector3.new(12, 24, 12),
+                ovParams
+            )
+        end)
+        if ok and parts then
+            for _, p in ipairs(parts) do
+                if p and p:IsA("BasePart") then
+                    if tempFloorCollideStates[p] == nil then
+                        tempFloorCollideStates[p] = p.CanCollide
+                    end
+                    p.CanCollide = false
+                end
+            end
+        end
+    else
+        for p, orig in pairs(tempFloorCollideStates) do
+            if p and p.Parent then p.CanCollide = orig end
+        end
+        table.clear(tempFloorCollideStates)
+        forceCharNoClip = false
+    end
+end
+
 local function getMinDistanceToMonsters(pt)
     local minDist = math.huge
     local map = getMap()
@@ -672,10 +751,11 @@ local function getBestThickColliderCenter()
     return bestCenter, bestCol
 end
 
-local function teleportInstant(cf, keepZeroGravity)
+-- 1. Instant TP Dasar + Heartbeat Snap (tanpa Anchored agar posisi tersinkronisasi server)
+local function teleportInstant(cf, keepZeroGravity, snapSeconds)
     character = player.Character
     rootPart  = character and character:FindFirstChild("HumanoidRootPart")
-    if not rootPart then return end
+    if not rootPart then return false end
 
     rootPart.Anchored = false
     Workspace.Gravity = 0
@@ -683,138 +763,534 @@ local function teleportInstant(cf, keepZeroGravity)
     rootPart.AssemblyAngularVelocity = Vector3.zero
     rootPart.CFrame = cf
     if character then character:PivotTo(cf) end
+
+    if snapSeconds and snapSeconds > 0 then
+        local snapConn = RunService.Heartbeat:Connect(function()
+            if rootPart and not abortCurrentMovement and not isScriptDestroyed then
+                rootPart.AssemblyLinearVelocity  = Vector3.zero
+                rootPart.AssemblyAngularVelocity = Vector3.zero
+                rootPart.CFrame = cf
+            end
+        end)
+        task.wait(snapSeconds)
+        if snapConn then snapConn:Disconnect() end
+        if rootPart then
+            rootPart.AssemblyLinearVelocity  = Vector3.zero
+            rootPart.AssemblyAngularVelocity = Vector3.zero
+            rootPart.CFrame = cf
+        end
+    end
+
     if not keepZeroGravity then
         restoreNormalGravity()
     end
+
+    if not rootPart then return false end
+    return (rootPart.Position - cf.Position).Magnitude <= 12.0
 end
 
+-- 2. Rev 34 Dual-Speed WalkSim / Tween (3.50 ruang terbuka / 1.05 saat dekat collider)
 local function teleportTween(cf, customSpeed, keepZeroGravity)
     character = player.Character
     rootPart  = character and character:FindFirstChild("HumanoidRootPart")
-    if not rootPart then return false end
+    if not rootPart or not character then return false end
 
+    local hum = character:FindFirstChildOfClass("Humanoid")
     rootPart.Anchored = false
-    Workspace.Gravity = 0
+    setFloorBelowPassable(nil, false)
 
-    local startPos   = rootPart.Position
-    local targetPos  = cf.Position
-    local baseSpd    = player:GetAttribute("KM_MAX_PLAYER_SPEED") or 27.5
-    local openMult   = customSpeed or Config.Teleport.TweenSpeed or 3.50
-    local noclipMult = Config.Teleport.NoClipTweenSpeed or 1.05
+    local targetPos = cf.Position
+    if rootPart.Position.Y < (targetPos.Y - 2.5) then
+        teleportInstant(CFrame.new(rootPart.Position.X, targetPos.Y, rootPart.Position.Z), false)
+        if hum and hum.Parent then hum:ChangeState(Enum.HumanoidStateType.Running) end
+        task.wait(0.03)
+    end
+
+    local startPos     = rootPart.Position
+    local verticalDiff = math.abs(targetPos.Y - startPos.Y)
+    local baseSpd      = player:GetAttribute("KM_MAX_PLAYER_SPEED") or 27.5
+    local openMult     = customSpeed or Config.Teleport.TweenSpeed or 3.50
+    local noclipMult   = Config.Teleport.NoClipTweenSpeed or 1.05
+
+    if hum and hum.WalkSpeed > 0 and hum.WalkSpeed <= (baseSpd + 5) then
+        savedOrigWalkSpeed = hum.WalkSpeed
+    elseif not savedOrigWalkSpeed then
+        savedOrigWalkSpeed = 16
+    end
+    local origWalk = savedOrigWalkSpeed
 
     updateColliderCaches(false)
-    local nearObstacle = false
-    local midPt = startPos:Lerp(targetPos, 0.5)
-    for _, col in ipairs(cachedAllCols) do
-        if col and col.Parent then
-            if isPointInsideExpandedBox(midPt, col, 4.0, 2.5) or isPointInsideExpandedBox(targetPos, col, 4.0, 2.5) then
-                nearObstacle = true
-                setTargetColliderPassable(col, true)
+
+    -- Gunakan WalkSim untuk gerakan datar agar anti-rollback; gunakan TweenService untuk beda ketinggian
+    if verticalDiff <= 2.2 and hum then
+        restoreNormalGravity()
+        hum.PlatformStand = false
+        hum.Sit           = false
+        if hum:GetState() == Enum.HumanoidStateType.Freefall or hum:GetState() == Enum.HumanoidStateType.None then
+            hum:ChangeState(Enum.HumanoidStateType.Running)
+        end
+
+        walkSimToken       = walkSimToken + 1
+        local myWalkToken  = walkSimToken
+        local currentDir   = Vector3.zero
+        local moveSpd      = baseSpd * openMult
+        pcall(function() RunService:UnbindFromRenderStep(WALKSIM_BIND_NAME) end)
+
+        RunService:BindToRenderStep(WALKSIM_BIND_NAME, Enum.RenderPriority.Character.Value + 10, function()
+            if walkSimToken == myWalkToken and rootPart and hum and hum.Parent and currentDir.Magnitude > 0.01 then
+                hum.WalkSpeed = moveSpd
+                hum:Move(currentDir, false)
+            end
+        end)
+
+        local totalDist          = Vector2.new(targetPos.X - startPos.X, targetPos.Z - startPos.Z).Magnitude
+        local minSpdEst          = baseSpd * math.min(openMult, noclipMult)
+        local timeoutClock       = os.clock() + math.max((totalDist / math.max(minSpdEst, 5)) * 2.8, 3.5)
+        local lastSensorCheck    = 0
+        local lastObstacleClock  = 0
+        local cachedNearObstacle = false
+
+        while rootPart and hum and hum.Parent and os.clock() < timeoutClock and isAutoDiscovering and not abortCurrentMovement and not isScriptDestroyed and walkSimToken == myWalkToken do
+            if isPanicDeadlineReached() then break end
+
+            local curPos   = rootPart.Position
+            local flatDiff = Vector3.new(targetPos.X - curPos.X, 0, targetPos.Z - curPos.Z)
+            local dist     = flatDiff.Magnitude
+            if dist <= 2.5 then break end
+
+            currentDir = flatDiff.Unit
+
+            local now = os.clock()
+            if (now - lastSensorCheck) >= 0.07 then
+                lastSensorCheck    = now
+                cachedNearObstacle = false
+                local aheadPt      = curPos + (currentDir * 3.5)
+                for _, col in ipairs(cachedAllCols) do
+                    if col and col.Parent then
+                        if isPointInsideExpandedBox(curPos, col, 4.0, 2.5) or isPointInsideExpandedBox(aheadPt, col, 4.0, 2.5) then
+                            cachedNearObstacle = true
+                            setTargetColliderPassable(col, true)
+                            break
+                        end
+                    end
+                end
+                if cachedNearObstacle then
+                    lastObstacleClock = now
+                end
+            end
+
+            if cachedNearObstacle or (now - lastObstacleClock) < 0.25 or dist <= 5.0 then
+                moveSpd = baseSpd * noclipMult
+            else
+                moveSpd = baseSpd * openMult
+            end
+
+            hum.WalkSpeed = moveSpd
+            hum:Move(currentDir, false)
+            RunService.Heartbeat:Wait()
+        end
+
+        currentDir = Vector3.zero
+        if walkSimToken == myWalkToken then
+            pcall(function() RunService:UnbindFromRenderStep(WALKSIM_BIND_NAME) end)
+            if hum and hum.Parent then
+                hum:Move(Vector3.zero, false)
+                hum.WalkSpeed = origWalk
             end
         end
+
+        if rootPart and (Vector2.new(rootPart.Position.X - targetPos.X, rootPart.Position.Z - targetPos.Z).Magnitude <= 6.5) then
+            if keepZeroGravity then Workspace.Gravity = 0 end
+            rootPart.AssemblyLinearVelocity  = Vector3.zero
+            rootPart.AssemblyAngularVelocity = Vector3.zero
+            rootPart.CFrame = cf
+        end
+    else
+        Workspace.Gravity = 0
+        local nearObstacle = false
+        local midPt = startPos:Lerp(targetPos, 0.5)
+        for _, col in ipairs(cachedAllCols) do
+            if col and col.Parent then
+                if isPointInsideExpandedBox(midPt, col, 4.0, 2.5) or isPointInsideExpandedBox(targetPos, col, 4.0, 2.5) then
+                    nearObstacle = true
+                    setTargetColliderPassable(col, true)
+                end
+            end
+        end
+
+        local moveSpd = baseSpd * (nearObstacle and noclipMult or openMult)
+        local dist    = (startPos - targetPos).Magnitude
+        local dur     = math.max(dist / math.max(moveSpd, 1), 0.001)
+
+        local tw = TweenService:Create(rootPart, TweenInfo.new(dur, Enum.EasingStyle.Linear), { CFrame = cf })
+        activeTween = tw
+        tw:Play()
+
+        local done = false
+        tw.Completed:Connect(function(playbackState)
+            if playbackState == Enum.PlaybackState.Completed then done = true end
+        end)
+
+        while not done and isAutoDiscovering and not abortCurrentMovement and not isScriptDestroyed do
+            if isPanicDeadlineReached() then
+                tw:Cancel()
+                break
+            end
+            task.wait(0.015)
+        end
+
+        if rootPart and (rootPart.Position - targetPos).Magnitude <= 6.5 then
+            rootPart.CFrame = cf
+            if character then character:PivotTo(cf) end
+        end
+        if rootPart then
+            rootPart.AssemblyLinearVelocity  = Vector3.zero
+            rootPart.AssemblyAngularVelocity = Vector3.zero
+        end
+        if activeTween == tw then activeTween = nil end
     end
 
-    local moveSpd = baseSpd * (nearObstacle and noclipMult or openMult)
-    local dist    = (startPos - targetPos).Magnitude
-    local dur     = math.max(dist / math.max(moveSpd, 1), 0.001)
+    if keepZeroGravity then
+        Workspace.Gravity = 0
+    else
+        restoreNormalGravity()
+    end
 
-    local tw = TweenService:Create(rootPart, TweenInfo.new(dur, Enum.EasingStyle.Linear), { CFrame = cf })
-    activeTween = tw
-    tw:Play()
+    if not rootPart then return false end
+    return Vector2.new(rootPart.Position.X - targetPos.X, rootPart.Position.Z - targetPos.Z).Magnitude <= 10.0
+end
 
-    local done = false
-    tw.Completed:Connect(function(playbackState)
-        if playbackState == Enum.PlaybackState.Completed then done = true end
-    end)
+-- 3. Rev 34 Freefall Bypass Engine (Tembus Lantai -> Freefall -> Instant TP ke target live)
+-- Menerima getTargetCFFn agar koordinat monster dihitung ulang secara live tepat sebelum mendarat!
+local function executeFreefallBypass(getTargetCFFn, keepZeroGravity, retryLevel)
+    character = player.Character
+    rootPart  = character and character:FindFirstChild("HumanoidRootPart")
+    local hum = character and character:FindFirstChildOfClass("Humanoid")
+    if not rootPart or not hum then return false end
 
-    while not done and isAutoDiscovering and not abortCurrentMovement and not isScriptDestroyed do
+    local initCF = getTargetCFFn()
+    if not initCF then return false end
+
+    -- Anti-Burst Cooldown (0.35s) seperti Rev 34 agar jendela anti-cheat server ter-reset
+    local sinceLastFF = os.clock() - lastFreefallSuccessClock
+    if sinceLastFF < 0.35 then
+        restoreNormalGravity()
+        if hum and hum.Parent then hum:ChangeState(Enum.HumanoidStateType.Running) end
+        local cdEnd = os.clock() + (0.35 - sinceLastFF)
+        while os.clock() < cdEnd and isAutoDiscovering and not abortCurrentMovement and not isScriptDestroyed do
+            if isPanicDeadlineReached() then return false end
+            task.wait(0.03)
+        end
+    end
+
+    local boost     = math.clamp(retryLevel or 0, 0, 2)
+    local surfaceY  = getSafeWalkY(initCF.Position.Y)
+    local startPos  = Vector3.new(rootPart.Position.X, surfaceY, rootPart.Position.Z)
+    local dropDepth = math.max(Config.Teleport.FreefallDropDepth or 14, 10) + (boost * 4)
+    local dropSpeed = Config.Teleport.FreefallDropSpeed or 1.25
+    local ffDelay   = math.max(Config.Teleport.FreefallBypassDelay or 0.26, 0.12) + (boost * 0.08)
+
+    isDoingFreefallBypass = true
+    rootPart.Anchored     = false
+
+    local alreadyUnderAndFalling = (rootPart.Position.Y < (surfaceY - 3.5))
+        and (hum:GetState() == Enum.HumanoidStateType.Freefall or rootPart.AssemblyLinearVelocity.Y < -2)
+
+    local aborted = false
+
+    -- Tahap 1/3: Tween tembus lantai ke bawah
+    if not alreadyUnderAndFalling then
+        setFloorBelowPassable(rootPart.Position, true)
+        Workspace.Gravity = 0
+        hum.PlatformStand = false
+        hum.Sit           = false
+
+        local underFloorPos = Vector3.new(startPos.X, surfaceY - dropDepth, startPos.Z)
+        local underFloorCF  = CFrame.new(underFloorPos)
+        local baseSpd       = player:GetAttribute("KM_MAX_PLAYER_SPEED") or 27.5
+        local tweenSpd      = math.max(baseSpd * dropSpeed, 18)
+        local curDropDist   = math.max(rootPart.Position.Y - underFloorPos.Y, 4)
+        local tweenDur      = math.max(curDropDist / tweenSpd, 0.12)
+
+        cprint(string.format("[FREEFALL BYPASS] 1/3 Tween tembus lantai (-%d studs, %.2fs)...", dropDepth, tweenDur))
+
+        local tw = TweenService:Create(rootPart, TweenInfo.new(tweenDur, Enum.EasingStyle.Linear), { CFrame = underFloorCF })
+        activeTween = tw
+        tw:Play()
+
+        local done = false
+        tw.Completed:Connect(function() done = true end)
+
+        while not done and isAutoDiscovering and not isScriptDestroyed do
+            if abortCurrentMovement or isPanicDeadlineReached() then
+                tw:Cancel()
+                aborted = true
+                break
+            end
+            setFloorBelowPassable(rootPart.Position, true)
+            hum:ChangeState(Enum.HumanoidStateType.Freefall)
+            rootPart.AssemblyLinearVelocity  = Vector3.new(0, -tweenSpd, 0)
+            rootPart.AssemblyAngularVelocity = Vector3.zero
+            task.wait(0.02)
+        end
+
+        if activeTween == tw then activeTween = nil end
+    end
+
+    if aborted or not rootPart or not isAutoDiscovering or isScriptDestroyed then
+        setFloorBelowPassable(nil, false)
+        restoreNormalGravity()
+        if rootPart and rootPart.Position.Y < (surfaceY - 2) then
+            teleportInstant(CFrame.new(startPos), false)
+            if hum and hum.Parent then hum:ChangeState(Enum.HumanoidStateType.Running) end
+        end
+        isDoingFreefallBypass = false
+        return false
+    end
+
+    -- Tahap 2/3: Tahan state Freefall supaya terekam server
+    restoreNormalGravity()
+    hum:ChangeState(Enum.HumanoidStateType.Freefall)
+    if rootPart.AssemblyLinearVelocity.Y > -15 then
+        rootPart.AssemblyLinearVelocity = Vector3.new(0, -28, 0)
+    end
+
+    local holdFFClock = os.clock()
+    local waitTime    = alreadyUnderAndFalling and 0.06 or ffDelay
+    while (os.clock() - holdFFClock) < waitTime and isAutoDiscovering and not abortCurrentMovement and not isScriptDestroyed do
         if isPanicDeadlineReached() then
-            tw:Cancel()
+            aborted = true
             break
         end
-        task.wait(0.015)
+        if hum:GetState() ~= Enum.HumanoidStateType.Freefall then
+            hum:ChangeState(Enum.HumanoidStateType.Freefall)
+        end
+        task.wait(0.02)
     end
 
-    if rootPart and (rootPart.Position - targetPos).Magnitude <= 4.5 then
-        rootPart.CFrame = cf
-        if character then character:PivotTo(cf) end
+    setFloorBelowPassable(nil, false)
+
+    if aborted or not rootPart or not isAutoDiscovering or isScriptDestroyed then
+        restoreNormalGravity()
+        if rootPart and rootPart.Position.Y < (surfaceY - 2) then
+            teleportInstant(CFrame.new(startPos), false)
+            if hum and hum.Parent then hum:ChangeState(Enum.HumanoidStateType.Running) end
+        end
+        isDoingFreefallBypass = false
+        return false
     end
+
+    -- Tahap 3/3: Hitung ulang CFrame tujuan LIVE (penting jika monster bergerak) lalu Instant Snap 0.20s
+    local finalDestCF = getTargetCFFn() or initCF
+    local destPos     = finalDestCF.Position
+
+    cprint(string.format("[FREEFALL BYPASS] 3/3 Freefall aktif! Instant TP ke tujuan (%.0f, %.0f, %.0f)...", destPos.X, destPos.Y, destPos.Z))
+
+    Workspace.Gravity = 0
+    local snapDestConn = RunService.Heartbeat:Connect(function()
+        if rootPart and not abortCurrentMovement and isAutoDiscovering and not isScriptDestroyed then
+            local liveCF = getTargetCFFn() or finalDestCF
+            finalDestCF  = liveCF
+            destPos      = liveCF.Position
+            rootPart.AssemblyLinearVelocity  = Vector3.zero
+            rootPart.AssemblyAngularVelocity = Vector3.zero
+            rootPart.CFrame = liveCF
+        end
+    end)
+    task.wait(0.20)
+    if snapDestConn then snapDestConn:Disconnect() end
+
+    teleportInstant(finalDestCF, keepZeroGravity)
+    if not keepZeroGravity then
+        restoreNormalGravity()
+        if hum and hum.Parent then
+            hum:ChangeState(Enum.HumanoidStateType.Landed)
+            hum:ChangeState(Enum.HumanoidStateType.Running)
+        end
+    end
+
+    task.wait(0.10)
+    isDoingFreefallBypass = false
+
+    if rootPart then
+        local flatDist = Vector2.new(rootPart.Position.X - destPos.X, rootPart.Position.Z - destPos.Z).Magnitude
+        if flatDist <= 12.0 and math.abs(rootPart.Position.Y - destPos.Y) <= 10.0 then
+            lastFreefallSuccessClock = os.clock()
+            return true
+        end
+        if rootPart.Position.Y < (math.min(surfaceY, destPos.Y) - 3) then
+            teleportInstant(CFrame.new(startPos), false)
+            if hum and hum.Parent then hum:ChangeState(Enum.HumanoidStateType.Running) end
+            task.wait(0.04)
+        end
+    end
+
+    return false
+end
+
+-- 4. Rev 34 Under-Floor Semicircle Arc (Meluncur melengkung di bawah lantai ke tengah Safe Box)
+local function executeUnderFloorArcMove(targetPos, targetCol)
+    character = player.Character
+    rootPart  = character and character:FindFirstChild("HumanoidRootPart")
+    local hum = character and character:FindFirstChildOfClass("Humanoid")
+    if not rootPart or not hum or not targetPos then return false end
+
+    local surfaceY = getSafeWalkY(rootPart.Position.Y)
+    local startPos = Vector3.new(rootPart.Position.X, surfaceY, rootPart.Position.Z)
+    local destPos  = Vector3.new(targetPos.X, targetPos.Y, targetPos.Z)
+
+    local flatDist = Vector2.new(destPos.X - startPos.X, destPos.Z - startPos.Z).Magnitude
+    local depth    = math.clamp(Config.Teleport.HideArcDepth or 8.5, 6.0, 12.0)
+    local baseSpd  = player:GetAttribute("KM_MAX_PLAYER_SPEED") or 27.5
+    local moveSpd  = math.max(baseSpd * (Config.Teleport.HideArcSpeed or 1.65), 22)
+
+    local arcLen = math.sqrt((flatDist * flatDist) + ((2.0 * depth) * (2.0 * depth)))
+    local dur    = math.clamp(arcLen / moveSpd, 0.20, 1.35)
+
+    isDoingFreefallBypass = true
+    forceCharNoClip       = true
+    rootPart.Anchored     = false
+    hum.PlatformStand     = false
+    hum.Sit               = false
+    Workspace.Gravity     = 0
+
+    setFloorBelowPassable(startPos, true)
+    setTargetColliderPassable(targetCol, true)
+
+    local startClock      = os.clock()
+    local lastFloorScan   = 0
+    local restoredSurface = false
+    local aborted         = false
+
+    while isAutoDiscovering and not isScriptDestroyed and rootPart and hum and hum.Parent do
+        if abortCurrentMovement or isPanicDeadlineReached() then
+            aborted = true
+            break
+        end
+
+        local elapsed = os.clock() - startClock
+        local t       = math.clamp(elapsed / dur, 0, 1)
+
+        local bx     = startPos.X + (destPos.X - startPos.X) * t
+        local by     = startPos.Y + (destPos.Y - startPos.Y) * t
+        local bz     = startPos.Z + (destPos.Z - startPos.Z) * t
+        local dipY   = math.sin(t * math.pi) * depth
+        local curPos = Vector3.new(bx, by - dipY, bz)
+
+        local vx = (destPos.X - startPos.X) / dur
+        local vz = (destPos.Z - startPos.Z) / dur
+        local vy = ((destPos.Y - startPos.Y) - (math.pi * depth * math.cos(t * math.pi))) / dur
+
+        if t < 0.86 then
+            local now = os.clock()
+            if (now - lastFloorScan) >= 0.04 then
+                lastFloorScan = now
+                setFloorBelowPassable(curPos, true)
+            end
+            if hum:GetState() ~= Enum.HumanoidStateType.Freefall then
+                hum:ChangeState(Enum.HumanoidStateType.Freefall)
+            end
+        elseif not restoredSurface then
+            restoredSurface = true
+            setFloorBelowPassable(nil, false)
+            setTargetColliderPassable(targetCol, true)
+        end
+
+        rootPart.AssemblyLinearVelocity  = Vector3.new(vx, vy, vz)
+        rootPart.AssemblyAngularVelocity = Vector3.zero
+        rootPart.CFrame                  = CFrame.new(curPos)
+
+        if t >= 1 then break end
+        RunService.Heartbeat:Wait()
+    end
+
+    setFloorBelowPassable(nil, false)
+    setTargetColliderPassable(targetCol, true)
+
     if rootPart then
         rootPart.AssemblyLinearVelocity  = Vector3.zero
         rootPart.AssemblyAngularVelocity = Vector3.zero
-    end
-    if activeTween == tw then activeTween = nil end
-
-    if not keepZeroGravity then
-        restoreNormalGravity()
-    end
-    return true
-end
-
-local function teleportHybridY(cf, keepZeroGravity)
-    character = player.Character
-    rootPart  = character and character:FindFirstChild("HumanoidRootPart")
-    if not rootPart then return end
-
-    local flatDist = Vector2.new(rootPart.Position.X - cf.Position.X, rootPart.Position.Z - cf.Position.Z).Magnitude
-    local minDist  = Config.Teleport.HybridMinDistance or 75
-
-    if flatDist < minDist then
-        teleportTween(cf, Config.Teleport.TweenSpeed, keepZeroGravity)
-        return
-    end
-
-    local colCenter, targetCol = getBestThickColliderCenter()
-    if colCenter and targetCol then
-        setTargetColliderPassable(targetCol, true)
-        teleportTween(CFrame.new(colCenter), Config.Teleport.TweenSpeed, true)
-    end
-
-    local anchorPos = rootPart and rootPart.Position or cf.Position
-    local bypassY   = Config.Teleport.HybridBypassY or -241
-    local waitDelay = math.max(Config.Teleport.HybridBypassDelay or 0.40, 0.05)
-    local bypassCF  = CFrame.new(anchorPos.X, bypassY, anchorPos.Z)
-
-    Workspace.Gravity = 0
-    teleportInstant(bypassCF, true)
-
-    local holdConn = RunService.Heartbeat:Connect(function()
-        if rootPart and isAutoDiscovering and not abortCurrentMovement and not isScriptDestroyed then
-            rootPart.AssemblyLinearVelocity  = Vector3.zero
-            rootPart.AssemblyAngularVelocity = Vector3.zero
-            rootPart.CFrame = bypassCF
+        if not aborted then
+            local finalCF = CFrame.new(destPos)
+            rootPart.CFrame = finalCF
+            if character then character:PivotTo(finalCF) end
+        elseif rootPart.Position.Y < (surfaceY - 2.0) then
+            teleportInstant(CFrame.new(startPos), false)
         end
-    end)
-
-    local elapsed = 0
-    while elapsed < waitDelay and isAutoDiscovering and not abortCurrentMovement and not isScriptDestroyed do
-        if isPanicDeadlineReached() then break end
-        local step = math.min(0.05, waitDelay - elapsed)
-        task.wait(step)
-        elapsed = elapsed + step
     end
 
-    if holdConn then holdConn:Disconnect() end
+    restoreNormalGravity()
+    if hum and hum.Parent then
+        hum:ChangeState(Enum.HumanoidStateType.Landed)
+        hum:ChangeState(Enum.HumanoidStateType.Running)
+    end
 
-    teleportInstant(cf, true)
-    task.wait(0.04)
-    teleportInstant(cf, keepZeroGravity)
+    isDoingFreefallBypass = false
+    task.wait(0.06)
+
+    if aborted or not rootPart then return false end
+    return Vector2.new(rootPart.Position.X - destPos.X, rootPart.Position.Z - destPos.Z).Magnitude <= 6.5
 end
 
-local function moveCharacterTo(cf, keepZeroGravity, forceInstant)
-    if forceInstant then
-        teleportInstant(cf, keepZeroGravity)
-        return
+-- Router Perpindahan Pintar untuk Hit & Run Monster (Instant-First + Eskalasi Dioda/Retry)
+local function moveToMonsterWithEscalation(monsterName, getTargetCFFn, attemptIndex, isPanicRetry)
+    local mode         = string.lower(tostring(Config.Teleport.Mode or "instant"))
+    local forceBypass  = (BypassFirstSet[monsterName] == true) or (attemptIndex >= 1) or (isPanicRetry == true)
+
+    -- Mode Tween murni
+    if mode == "tween" then
+        local cf = getTargetCFFn()
+        if cf then
+            return teleportTween(cf, Config.Teleport.TweenSpeed, true), "WalkSim-Tween"
+        end
+        return false, "WalkSim-Tween"
     end
 
-    local mode = string.lower(tostring(Config.Teleport.Mode or "instant"))
-    if mode == "tween" then
-        teleportTween(cf, Config.Teleport.TweenSpeed, keepZeroGravity)
-    elseif mode == "hybridy" then
-        teleportHybridY(cf, keepZeroGravity)
-    else
-        teleportInstant(cf, keepZeroGravity)
+    -- Mode Freefall murni ATAU DiodaMonster / Percobaan ke-2+ / Retry Panic Time
+    if mode == "freefall" or forceBypass then
+        local reasonTag = BypassFirstSet[monsterName] and "BypassFirst" or (isPanicRetry and "PanicRetry" or "Escalation")
+        cprint(string.format("[TELEPORT] (%s) Menuju %s pakai Rev 34 Freefall Bypass...", reasonTag, monsterName))
+
+        local okFF = executeFreefallBypass(getTargetCFFn, true, math.min(attemptIndex, 2))
+        if okFF then
+            return true, "FreefallBypass"
+        end
+
+        -- Jika Freefall Bypass masih gagal, fallback otomatis ke Dual-Speed WalkSim / Tween
+        if not abortCurrentMovement and isAutoDiscovering and not isScriptDestroyed then
+            cprint("[TELEPORT] Freefall Bypass gagal/rollback -> otomatis fallback ke Dual-Speed WalkSim/Tween!")
+            local cf = getTargetCFFn()
+            if cf then
+                return teleportTween(cf, Config.Teleport.TweenSpeed, true), "Fallback-WalkSim"
+            end
+        end
+        return false, "FreefallBypass"
     end
+
+    -- Mode Instant (Default untuk percobaan ke-1 monster normal):
+    -- Coba Instant TP + Snap 0.14s dulu -> jika langsung mental balik server, seketika eskalasi ke Freefall Bypass!
+    local initCF = getTargetCFFn()
+    if not initCF then return false, "Instant" end
+
+    local okInstant = teleportInstant(initCF, true, 0.14)
+    if okInstant then
+        return true, "Instant"
+    end
+
+    if not abortCurrentMovement and isAutoDiscovering and not isScriptDestroyed then
+        cprint(string.format("[TELEPORT] Instant TP ke %s kena revert server -> langsung eskalasi ke Freefall Bypass!", monsterName))
+        local okFF = executeFreefallBypass(getTargetCFFn, true, 0)
+        if okFF then
+            return true, "Instant->Freefall"
+        end
+        local liveCF = getTargetCFFn()
+        if liveCF then
+            cprint("[TELEPORT] Freefall juga rollback -> fallback ke Dual-Speed WalkSim/Tween!")
+            return teleportTween(liveCF, Config.Teleport.TweenSpeed, true), "Instant->WalkSim"
+        end
+    end
+
+    return false, "Instant"
 end
 
 local function getRealElevatorCFrame()
@@ -865,21 +1341,6 @@ local function getRealElevatorCFrame()
         end
     end
 
-    local room = Workspace:FindFirstChild("CurrentRoom")
-    if room then
-        for _, obj in ipairs(room:GetDescendants()) do
-            if obj.Name == "ElevatorPrompt" and obj:IsA("BasePart") then
-                local parentName = string.lower(obj.Parent and obj.Parent.Name or "")
-                if not string.find(parentName, "fake") then
-                    local cf = obj.CFrame * CFrame.new(0, 1.5, 2)
-                    cachedRealElevCF   = cf
-                    cachedRealElevRoom = curMap
-                    return CFrame.new(cf.X, walkY or cf.Y, cf.Z)
-                end
-            end
-        end
-    end
-
     if cachedRealElevCF and cachedRealElevRoom == curMap then
         return CFrame.new(cachedRealElevCF.X, walkY or cachedRealElevCF.Y, cachedRealElevCF.Z)
     end
@@ -902,6 +1363,7 @@ local function ensureLockedInsideRealElevator1000Percent(forceRetrigger)
 
     clearAllServerSyncedHolds()
     setTargetColliderPassable(nil, false)
+    setFloorBelowPassable(nil, false)
     restoreNormalGravity()
 
     character = player.Character
@@ -919,31 +1381,21 @@ local function ensureLockedInsideRealElevator1000Percent(forceRetrigger)
     if not elevCF then return false end
 
     if Config.ElevatorSafety.OneTimeTeleportOnly then
-        for _ = 1, 3 do
-            teleportInstant(elevCF, false)
-            task.wait(0.12)
-            character = player.Character
-            rootPart  = character and character:FindFirstChild("HumanoidRootPart")
-            if rootPart then
-                local checkDist = Vector2.new(rootPart.Position.X - elevCF.Position.X, rootPart.Position.Z - elevCF.Position.Z).Magnitude
-                if checkDist <= 11.0 then
-                    hasEnteredElevatorThisFloor = true
-                    rootPart.Anchored = false
-                    restoreNormalGravity()
-                    cprint("[ELEVATOR 1X TRIGGER] ✔ Terverifikasi masuk Real Elevator! Trigger selesai (karakter bebas gerak).")
-                    currentStatusText = "SUDAH 1X TP KE LIFT (BEBAS GERAK)"
-                    return true
-                end
-            end
+        -- Instant ke Real Elevator dulu; kalau rollback pakai Freefall Bypass
+        local okIn = teleportInstant(elevCF, false, 0.16)
+        if not okIn then
+            okIn = executeFreefallBypass(function() return elevCF end, false, 0)
         end
         hasEnteredElevatorThisFloor = true
-        return true
+        restoreNormalGravity()
+        cprint("[ELEVATOR 1X TRIGGER] ✔ Masuk Real Elevator selesai (karakter bebas gerak).")
+        currentStatusText = "SUDAH 1X TP KE LIFT (BEBAS GERAK)"
+        return okIn
     else
         local flatDist = Vector2.new(rootPart.Position.X - elevCF.Position.X, rootPart.Position.Z - elevCF.Position.Z).Magnitude
         local maxDrift = Config.ElevatorSafety.MaxAllowedDrift or 5.5
         if flatDist > maxDrift or math.abs(rootPart.Position.Y - elevCF.Position.Y) > 8 then
-            teleportInstant(elevCF, false)
-            cprint("[ELEVATOR LOCK] Memastikan posisi tepat di dalam kabin Real Elevator!")
+            teleportInstant(elevCF, false, 0.12)
         end
         currentStatusText = "LOCK PERMANEN DI REAL ELEVATOR"
         return true
@@ -954,10 +1406,10 @@ local function moveToSafePlace()
     clearAllServerSyncedHolds()
     character = player.Character
     rootPart  = character and character:FindFirstChild("HumanoidRootPart")
-    if not rootPart then return end
+    if not rootPart then return false end
     rootPart.Anchored = false
 
-    local panicNow = isPanicTimeActive()
+    local panicNow    = isPanicTimeActive()
     local useElevator = (Config.SafePlace.Mode == "RealElevator")
         or (panicNow and Config.ElevatorSafety.AlwaysLockInElevatorOnPanic)
 
@@ -967,19 +1419,41 @@ local function moveToSafePlace()
 
     local colCenter, targetCol = getBestThickColliderCenter()
     if colCenter and targetCol then
-        local colName = (targetCol.Parent and targetCol.Parent.Name or targetCol.Name)
+        local colName  = (targetCol.Parent and targetCol.Parent.Name or targetCol.Name)
+        local flatDist = Vector2.new(rootPart.Position.X - colCenter.X, rootPart.Position.Z - colCenter.Z).Magnitude
+        local targetCF = CFrame.new(colCenter)
+
         currentStatusText = "NGUNGSI KE COLLIDER (" .. colName .. ")"
         setTargetColliderPassable(targetCol, true)
-        moveCharacterTo(CFrame.new(colCenter), true, false)
+
+        local landed = false
+        if Config.Teleport.UseUnderFloorArcHide and flatDist <= 42.0 then
+            landed = executeUnderFloorArcMove(colCenter, targetCol)
+        end
+
+        if not landed and not abortCurrentMovement and isAutoDiscovering then
+            if string.lower(tostring(Config.Teleport.Mode)) == "instant" and flatDist <= 30.0 then
+                landed = teleportInstant(targetCF, true, 0.12)
+            end
+        end
+
+        if not landed and not abortCurrentMovement and isAutoDiscovering then
+            landed = executeFreefallBypass(function() return targetCF end, true, 0)
+        end
+
+        if not landed and not abortCurrentMovement and isAutoDiscovering then
+            teleportTween(targetCF, Config.Teleport.TweenSpeed, true)
+        end
 
         local holdSec = Config.SafePlace.HoldAfterHitSeconds or 0.8
-        if holdSec > 0 then
+        if holdSec > 0 and not abortCurrentMovement and isAutoDiscovering then
             startServerSyncedHold(function() return colCenter end)
             task.wait(holdSec)
             clearAllServerSyncedHolds()
         end
 
         setTargetColliderPassable(nil, false)
+        setFloorBelowPassable(nil, false)
         restoreNormalGravity()
         if rootPart then rootPart.Anchored = false end
         currentStatusText = "SAFE DI COLLIDER (BEBAS GERAK)"
@@ -990,7 +1464,7 @@ local function moveToSafePlace()
 end
 
 -- ==============================================================================
--- [SECTION 5] DYNAMIC RESEARCH DATA (OTOMATIS DARI PLAYERDATA.RESEARCH) & DISCOVER
+-- [SECTION 5] HYBRID RESEARCH DATA, MANUAL TRACKING & SMART HIT & RUN
 -- ==============================================================================
 local function getResearchFolder()
     local PlayerData = ReplicatedStorage:FindFirstChild("PlayerData")
@@ -1034,7 +1508,6 @@ local function getActiveMonstersInCurrentFloor()
     return activeMap
 end
 
--- Hybrid: Auto-sync dari PlayerData.Research + lantai aktif, digabung daftar dasar agar monster 0% tetap tampil
 local function getAllTwistedResearchReport()
     local ResearchFolder = getResearchFolder()
     local activeInMap    = getActiveMonstersInCurrentFloor()
@@ -1079,7 +1552,6 @@ local function getAllTwistedResearchReport()
         })
     end
 
-    -- 1. Baca semua yang sudah tercatat di folder Research (termasuk monster update baru)
     if ResearchFolder then
         for _, researchObj in ipairs(ResearchFolder:GetChildren()) do
             if researchObj:IsA("ValueBase") then
@@ -1088,23 +1560,12 @@ local function getAllTwistedResearchReport()
         end
     end
 
-    -- 2. Lengkapi monster 0% dari daftar dasar Config (belum dibuatkan entry oleh server)
-    for _, mName in ipairs(Config.StandardMonsters or {}) do
-        addEntry(mName, 0)
-    end
-    for _, mName in ipairs(Config.LethalMonsters or {}) do
-        addEntry(mName, 0)
-    end
+    for _, mName in ipairs(Config.StandardMonsters or {}) do addEntry(mName, 0) end
+    for _, mName in ipairs(Config.LethalMonsters or {}) do addEntry(mName, 0) end
     if Config.Discover.IncludeEventMonsters then
-        for _, mName in ipairs(Config.EventMonsters or {}) do
-            addEntry(mName, 0)
-        end
+        for _, mName in ipairs(Config.EventMonsters or {}) do addEntry(mName, 0) end
     end
-
-    -- 3. Antisipasi monster update baru yang belum ada di Research & Config tapi sedang spawn di lantai
-    for mName, _ in pairs(activeInMap) do
-        addEntry(mName, 0)
-    end
+    for mName, _ in pairs(activeInMap) do addEntry(mName, 0) end
 
     table.sort(report, function(a, b)
         if a.inFloor ~= b.inFloor then return a.inFloor end
@@ -1115,7 +1576,6 @@ local function getAllTwistedResearchReport()
     return report, targetNeed, targetSet, zeroCount, under100, #report
 end
 
--- Lacak encounter manual sebelum/selama trigger aktif (+5%/+10% = encounter; +1%/+2% = kapsul)
 local function syncManualEncounters()
     local ResearchFolder = getResearchFolder()
     if not ResearchFolder then return end
@@ -1142,7 +1602,8 @@ local function syncManualEncounters()
             if curPct > prev then
                 lastKnownResearch[mName] = curPct
                 if (delta >= minDelta or curPct >= 100) and not discoveredThisFloor[mName] then
-                    discoveredThisFloor[mName] = true
+                    discoveredThisFloor[mName]        = true
+                    skippedUntilPanicThisFloor[mName] = nil
                     cprint(string.format(
                         "[AUTO-TRACK] ✔ %s naik +%d%% (%d%% -> %d%%) secara manual! Skip TP di lantai ini.",
                         mName, delta, prev, curPct
@@ -1153,7 +1614,6 @@ local function syncManualEncounters()
     end
 end
 
--- Pilih posisi menatap di sisi target yang paling jauh dari monster lain
 local function getSafestApproachOffset(targetModel, monsterPos, dist, heightOff)
     local map = getMap()
     local monstersFolder = map and map:FindFirstChild("Monsters")
@@ -1174,7 +1634,7 @@ local function getSafestApproachOffset(targetModel, monsterPos, dist, heightOff)
         return Vector3.new(dist, heightOff, 0)
     end
 
-    local bestOffset = Vector3.new(dist, heightOff, 0)
+    local bestOffset    = Vector3.new(dist, heightOff, 0)
     local bestClearance = -1
 
     for i = 0, 7 do
@@ -1205,7 +1665,6 @@ local function isSpottedEyeActive()
     local se   = hud and hud:FindFirstChild("SpottedEye")
     local eye  = se and se:FindFirstChild("Eye")
 
-    -- Aman = ImgTrans 1.00 | Ketahuan = ImgTrans 0.00 | Fade-out = 0.75 -> 1.00
     if se and se.Visible and eye and eye:IsA("ImageLabel") and eye.Visible then
         return eye.ImageTransparency < 0.5
     end
@@ -1222,17 +1681,18 @@ local function executeHitAndRun(monsterModel, loopId)
 
     local deadlineReached, secLeft = isPanicDeadlineReached()
     if deadlineReached then
-        cprint(string.format("[SAFETY ABORT] Sisa waktu lift %s detik! Batal Hit & Run, langsung 1x TP ke Real Elevator!", tostring(secLeft)))
+        cprint(string.format("[SAFETY ABORT] Sisa waktu lift %s detik! Batal Hit & Run, langsung ke Real Elevator!", tostring(secLeft)))
         ensureLockedInsideRealElevator1000Percent(false)
         return false
     end
 
-    local monsterName          = monsterModel.Name
-    local initPct              = getMonsterResearchPercent(monsterName)
-    local confirmedByResearch  = false
-    local retreatedBySpotted   = false
+    local monsterName         = monsterModel.Name
+    local initPct             = getMonsterResearchPercent(monsterName)
+    local curAttemptIndex     = attemptsThisFloor[monsterName] or 0
+    local inPanicRetry        = (isPanicRetryMonster[monsterName] == true)
+    local confirmedByResearch = false
+    local retreatedBySpotted  = false
 
-    -- Bungkus pcall agar karakter TIDAK PERNAH nyangkut Anchored / Gravity = 0 jika ada error
     local ok, err = pcall(function()
         clearAllServerSyncedHolds()
         setTargetColliderPassable(nil, false)
@@ -1241,18 +1701,31 @@ local function executeHitAndRun(monsterModel, loopId)
         local hum           = character and character:FindFirstChildOfClass("Humanoid")
         local initHealth    = hum and hum.Health or nil
 
-        local dist         = Config.Discover.DistanceToMonster or 15
-        local heightOff    = Config.Discover.HeightOffset or 3
-        local monsterPos   = mPart.Position
-        local safeOffset   = getSafestApproachOffset(monsterModel, monsterPos, dist, heightOff)
-        local myTargetPos  = monsterPos + safeOffset
-        local lookAtCFrame = CFrame.lookAt(myTargetPos, monsterPos)
+        local dist      = Config.Discover.DistanceToMonster or 15
+        local heightOff = Config.Discover.HeightOffset or 3
+        local safeOffset = getSafestApproachOffset(monsterModel, mPart.Position, dist, heightOff)
 
+        local function getLiveTargetCF()
+            if not monsterModel or not monsterModel.Parent then return nil end
+            local livePart = getMonsterPart(monsterModel)
+            if not livePart then return nil end
+            local mPos = livePart.Position
+            return CFrame.lookAt(mPos + safeOffset, mPos)
+        end
+
+        local phaseTag = inPanicRetry and "[PANIC RETRY]" or "[AUTO-DISCOVER]"
         currentStatusText = "HIT & RUN -> " .. monsterName
-        cprint("[AUTO-DISCOVER] 🎯 Mengunci Target: " .. monsterName .. " (" .. initPct .. "%) via Mode: " .. tostring(Config.Teleport.Mode))
+        cprint(string.format("%s 🎯 Mengunci %s (%d%% | Coba #%d)", phaseTag, monsterName, initPct, curAttemptIndex + 1))
 
-        moveCharacterTo(lookAtCFrame, true, false)
-        if rootPart then rootPart.Anchored = true end
+        local arrived, usedMethod = moveToMonsterWithEscalation(monsterName, getLiveTargetCF, curAttemptIndex, inPanicRetry)
+        cprint(string.format("%s Metode tiba: %s (Status: %s)", phaseTag, tostring(usedMethod), arrived and "TIBA" or "MELESET"))
+
+        -- Jangan pakai Anchored = true agar posisi terus tersinkronisasi server dan monster langsung nge-spot
+        if rootPart then
+            rootPart.Anchored                = false
+            rootPart.AssemblyLinearVelocity  = Vector3.zero
+            rootPart.AssemblyAngularVelocity = Vector3.zero
+        end
 
         local maxTicks = math.floor((Config.Discover.MaxWaitSeconds or 3.5) / 0.1)
 
@@ -1267,24 +1740,22 @@ local function executeHitAndRun(monsterModel, loopId)
                 break
             end
 
-            -- Failsafe darurat: langsung kabur jika nyawa berkurang saat menatap monster
             if hum and initHealth and hum.Health < initHealth then
                 cprint("[AUTO-DISCOVER] ⚠ HP berkurang saat Hit & Run (" .. monsterName .. ")! Langsung mundur ke SafePlace!")
                 break
             end
 
-            if not monsterModel.Parent then
-                break
+            local liveCF = getLiveTargetCF()
+            if not liveCF then break end
+
+            if rootPart then
+                Workspace.Gravity = 0
+                rootPart.AssemblyLinearVelocity  = Vector3.zero
+                rootPart.AssemblyAngularVelocity = Vector3.zero
+                rootPart.CFrame = liveCF
             end
 
-            local curMPart = getMonsterPart(monsterModel)
-            if curMPart and rootPart then
-                local mPos = curMPart.Position
-                local tPos = mPos + safeOffset
-                rootPart.CFrame = CFrame.lookAt(tPos, mPos)
-            end
-
-            -- 1. Bukti paling valid: angka Research target naik langsung dari server
+            -- 1. Bukti utama: persentase Research langsung naik dari server
             local curPct = getMonsterResearchPercent(monsterName)
             if curPct > initPct then
                 cprint(string.format("[AUTO-DISCOVER] ✔ Terkonfirmasi Discover %s (%d%% -> %d%%) via Research!", monsterName, initPct, curPct))
@@ -1292,12 +1763,11 @@ local function executeHitAndRun(monsterModel, loopId)
                 break
             end
 
-            -- Jika sebelumnya ter-spot monster lain lalu sempat padam, aktifkan kembali sensor SpottedEye
             if spottedBefore and not isSpottedEyeActive() then
                 spottedBefore = false
             end
 
-            -- 2. Sensor instan SpottedEye: langsung kabur demi aman, lalu verifikasi Research setelah di SafePlace
+            -- 2. Deteksi instan SpottedEye: langsung mundur aman, lalu verifikasi Research di SafePlace
             if (not spottedBefore) and isSpottedEyeActive() then
                 cprint("[AUTO-DISCOVER] 👁️ SpottedEye menyala! Mundur aman dulu, lalu verifikasi Research...")
                 retreatedBySpotted = true
@@ -1308,7 +1778,8 @@ local function executeHitAndRun(monsterModel, loopId)
         end
     end)
 
-    -- Cleanup wajib (pasti dijalankan walaupun error atau dibatalkan)
+    -- Cleanup wajib
+    setFloorBelowPassable(nil, false)
     if rootPart then rootPart.Anchored = false end
     restoreNormalGravity()
 
@@ -1322,17 +1793,16 @@ local function executeHitAndRun(monsterModel, loopId)
         return confirmedByResearch
     end
 
-    -- Mundur ke SafePlace dulu (juga memberi waktu server sinkronisasi data Research)
     local panicNow = isPanicTimeActive()
     if panicNow and Config.ElevatorSafety.AlwaysLockInElevatorOnPanic then
-        cprint("[AUTO-DISCOVER] 💨 Selesai Hit & Run saat Panic Time! 1x Teleport kembali ke Real Elevator...")
+        cprint("[AUTO-DISCOVER] 💨 Selesai Hit & Run saat Panic Time! Menuju Real Elevator...")
         ensureLockedInsideRealElevator1000Percent(true)
     else
-        cprint("[AUTO-DISCOVER] 💨 Ngungsi ke tengah Thick Collider SafePlace lalu lepas...")
+        cprint("[AUTO-DISCOVER] 💨 Ngungsi ke SafePlace (Under-Floor Arc / Freefall)...")
         moveToSafePlace()
     end
 
-    -- Verifikasi Pasca-Mundur: cek apakah Research target benar-benar naik (anti false positive SpottedEye)
+    -- Verifikasi Pasca-Mundur (anti false positive SpottedEye dari monster lain)
     local afterPct = getMonsterResearchPercent(monsterName)
     if (not confirmedByResearch) and retreatedBySpotted and afterPct <= initPct then
         task.wait(0.45)
@@ -1345,34 +1815,50 @@ local function executeHitAndRun(monsterModel, loopId)
         end
         confirmedByResearch = true
     elseif retreatedBySpotted then
-        cprint(string.format("[AUTO-DISCOVER] ⚠ SpottedEye palsu (kemungkinan dari monster lain)! Research %s tetap %d%%.", monsterName, afterPct))
+        cprint(string.format("[AUTO-DISCOVER] ⚠ SpottedEye tidak menaikkan Research %s (tetap %d%%). Akan coba metode bypass!", monsterName, afterPct))
     end
 
     lastKnownResearch[monsterName] = math.max(lastKnownResearch[monsterName] or 0, afterPct)
 
     if confirmedByResearch then
-        discoveredThisFloor[monsterName] = true
+        discoveredThisFloor[monsterName]        = true
+        skippedUntilPanicThisFloor[monsterName] = nil
     else
         attemptsThisFloor[monsterName] = (attemptsThisFloor[monsterName] or 0) + 1
-        local maxAtt = Config.Discover.MaxAttemptsPerFloor or 2
+        local maxAtt = inPanicRetry
+            and (Config.Discover.PanicMaxAttempts or 2)
+            or (Config.Discover.MaxAttemptsPerFloor or 2)
+
         if attemptsThisFloor[monsterName] >= maxAtt then
-            discoveredThisFloor[monsterName] = true
-            cprint(string.format("[AUTO-DISCOVER] ⚠ Gagal discover %s setelah %dx coba di lantai ini. Dilewati.", monsterName, maxAtt))
+            if (not inPanicRetry) and Config.Discover.RetryOnPanicTime and not isPanicTimeActive() then
+                skippedUntilPanicThisFloor[monsterName] = true
+                cprint(string.format(
+                    "[AUTO-DISCOVER] ⏳ Gagal discover %s setelah %dx coba (fase normal). Dijadwalkan ULANG saat Panic Time!",
+                    monsterName, maxAtt
+                ))
+            else
+                discoveredThisFloor[monsterName]        = true
+                skippedUntilPanicThisFloor[monsterName] = nil
+                cprint(string.format("[AUTO-DISCOVER] ⚠ Gagal discover %s setelah %dx coba. Selesai untuk lantai ini.", monsterName, maxAtt))
+            end
         else
-            cprint(string.format("[AUTO-DISCOVER] ↻ Belum ter-discover (%s), percobaan %d/%d. Menunggu momen aman...", monsterName, attemptsThisFloor[monsterName], maxAtt))
+            cprint(string.format(
+                "[AUTO-DISCOVER] ↻ Belum ter-discover (%s), percobaan %d/%d. Berikutnya otomatis eskalasi ke Freefall Bypass!",
+                monsterName, attemptsThisFloor[monsterName], maxAtt
+            ))
         end
     end
 
-    task.wait(0.4)
+    task.wait(0.35)
     return confirmedByResearch
 end
 
 -- ==============================================================================
--- [SECTION 6] FULL REVAMPED DASHBOARD GUI (SMART MINIMIZE + CLEAN DESTROY)
+-- [SECTION 6] FULL REVAMPED DASHBOARD GUI v4.5 (SMART MINIMIZE + CLEAN DESTROY)
 -- ==============================================================================
 local function getGuiContainer()
     local ok, res = pcall(function()
-        local _ = CoreGui:FindFirstChild("AutoDiscoverUI_v4_4")
+        local _ = CoreGui:FindFirstChild("AutoDiscoverUI_v4_5")
         return CoreGui
     end)
     return (ok and res) or player:WaitForChild("PlayerGui")
@@ -1381,14 +1867,14 @@ end
 local guiContainer = getGuiContainer()
 for _, oldName in ipairs({
     "AutoDiscoverUI", "AutoDiscoverUI_v4", "AutoDiscoverUI_v4_1",
-    "AutoDiscoverUI_v4_2", "AutoDiscoverUI_v4_3", "AutoDiscoverUI_v4_4"
+    "AutoDiscoverUI_v4_2", "AutoDiscoverUI_v4_3", "AutoDiscoverUI_v4_4", "AutoDiscoverUI_v4_5"
 }) do
     local old = guiContainer:FindFirstChild(oldName)
     if old then old:Destroy() end
 end
 
 local screenGui = Instance.new("ScreenGui")
-screenGui.Name           = "AutoDiscoverUI_v4_4"
+screenGui.Name           = "AutoDiscoverUI_v4_5"
 screenGui.ResetOnSpawn   = false
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent         = guiContainer
@@ -1425,7 +1911,7 @@ titleLabel.Font                   = Enum.Font.GothamBold
 titleLabel.TextSize               = 13
 titleLabel.TextColor3             = Color3.fromRGB(0, 230, 255)
 titleLabel.TextXAlignment         = Enum.TextXAlignment.Left
-titleLabel.Text                   = "👁️ AUTO-DISCOVER TWISTED v4.4"
+titleLabel.Text                   = "👁️ AUTO-DISCOVER TWISTED v4.5"
 titleLabel.Parent                 = headerBar
 
 local userLabel = Instance.new("TextLabel")
@@ -1634,7 +2120,6 @@ do
     table.insert(runtimeConnections, c3)
 end
 
--- Fungsi Render Dashboard (Otomatis skip jika GUI sedang ter-minimize -> 0% beban GC)
 local function refreshDashboardGUI(forceRender)
     if isScriptDestroyed or not screenGui or not screenGui.Parent then return end
     if isMinimized and not forceRender then return end
@@ -1744,7 +2229,7 @@ minBtn.MouseButton1Click:Connect(function()
 end)
 
 -- ==============================================================================
--- [SECTION 7] MAIN AUTO-DISCOVER LOOP
+-- [SECTION 7] MAIN AUTO-DISCOVER LOOP (+ PANIC TIME SECOND-CHANCE RETRY)
 -- ==============================================================================
 local function startAutoDiscover()
     activeLoopId = activeLoopId + 1
@@ -1788,6 +2273,24 @@ local function startAutoDiscover()
                 continue
             end
 
+            -- [FITUR BARU]: Saat Panic Time aktif, buka ulang target yang sempat gagal di fase normal!
+            local panicNow, secLeft = isPanicTimeActive()
+            if panicNow and Config.Discover.RetryOnPanicTime and not panicRetryUnlockedThisFloor then
+                panicRetryUnlockedThisFloor = true
+                local unlockedNames = {}
+                for mName, _ in pairs(skippedUntilPanicThisFloor) do
+                    if not discoveredThisFloor[mName] then
+                        skippedUntilPanicThisFloor[mName] = nil
+                        attemptsThisFloor[mName]          = 0
+                        isPanicRetryMonster[mName]        = true
+                        table.insert(unlockedNames, mName)
+                    end
+                end
+                if #unlockedNames > 0 then
+                    cprint("[PANIC RETRY] 🔥 Panic Time aktif! Mengulang discover dengan Freefall Bypass untuk: " .. table.concat(unlockedNames, ", "))
+                end
+            end
+
             local triggerAllowed, triggerReason = isTriggerConditionMet()
             if not triggerAllowed then
                 currentStatusText = "STANDBY: " .. triggerReason
@@ -1802,8 +2305,12 @@ local function startAutoDiscover()
                 if monstersFolder then
                     for _, monsterModel in ipairs(monstersFolder:GetChildren()) do
                         if monsterModel:IsA("Model") and getMonsterPart(monsterModel) then
-                            local isPassiveSkip = Config.Discover.SkipPassiveMonsters and PassiveMonsterSet[monsterModel.Name]
-                            if (not isPassiveSkip) and targetSet[monsterModel.Name] and not discoveredThisFloor[monsterModel.Name] then
+                            local mName = monsterModel.Name
+                            local isPassiveSkip = Config.Discover.SkipPassiveMonsters and PassiveMonsterSet[mName]
+                            if (not isPassiveSkip)
+                               and targetSet[mName]
+                               and not discoveredThisFloor[mName]
+                               and not skippedUntilPanicThisFloor[mName] then
                                 foundTargetToHit = monsterModel
                                 break
                             end
@@ -1817,14 +2324,16 @@ local function startAutoDiscover()
                 executeHitAndRun(foundTargetToHit, myLoopId)
                 refreshDashboardGUI()
             else
-                local panicNow, secLeft = isPanicTimeActive()
                 if panicNow and Config.ElevatorSafety.AlwaysLockInElevatorOnPanic then
                     if not hasEnteredElevatorThisFloor or not Config.ElevatorSafety.OneTimeTeleportOnly then
                         ensureLockedInsideRealElevator1000Percent(false)
                     end
                     currentStatusText = "SUDAH 1X TP KE LIFT" .. (secLeft and (" (" .. secLeft .. "s)") or "")
                 else
-                    currentStatusText = "AMAN (TIDAK ADA TARGET BARU DI LANTAI INI)"
+                    local hasPendingPanic = (next(skippedUntilPanicThisFloor) ~= nil)
+                    currentStatusText = hasPendingPanic
+                        and "MENUNGGU PANIC TIME UNTUK RETRY TARGET"
+                        or "AMAN (TIDAK ADA TARGET BARU DI LANTAI INI)"
                 end
                 refreshDashboardGUI()
                 task.wait(0.35)
@@ -1845,6 +2354,24 @@ end)
 -- ==============================================================================
 -- [SECTION 8] UI BUTTON EVENTS & CLEAN TOTAL DESTROY HANDLER
 -- ==============================================================================
+local function stopAllMovementAndRestore()
+    walkSimToken          = walkSimToken + 1
+    isDoingFreefallBypass = false
+    pcall(function() RunService:UnbindFromRenderStep(WALKSIM_BIND_NAME) end)
+    if activeTween then
+        pcall(function() activeTween:Cancel() end)
+        activeTween = nil
+    end
+    clearAllServerSyncedHolds()
+    setTargetColliderPassable(nil, false)
+    setFloorBelowPassable(nil, false)
+    restoreOriginalWalkSpeed()
+    restoreNormalGravity()
+    local char = player.Character
+    local rp   = char and char:FindFirstChild("HumanoidRootPart")
+    if rp then rp.Anchored = false end
+end
+
 closeBtn.MouseButton1Click:Connect(function()
     cprint("[AUTO-DISCOVER] Menutup GUI & mematikan seluruh proses tanpa sisa...")
     isScriptDestroyed    = true
@@ -1852,23 +2379,12 @@ closeBtn.MouseButton1Click:Connect(function()
     abortCurrentMovement = true
     activeLoopId         = activeLoopId + 1
 
-    if activeTween then
-        pcall(function() activeTween:Cancel() end)
-        activeTween = nil
-    end
-
-    clearAllServerSyncedHolds()
-    setTargetColliderPassable(nil, false)
-    restoreNormalGravity()
+    stopAllMovementAndRestore()
 
     for _, conn in ipairs(runtimeConnections) do
         pcall(function() conn:Disconnect() end)
     end
     table.clear(runtimeConnections)
-
-    local char = player.Character
-    local rp   = char and char:FindFirstChild("HumanoidRootPart")
-    if rp then rp.Anchored = false end
 
     if screenGui and screenGui.Parent then
         screenGui:Destroy()
@@ -1880,11 +2396,7 @@ toggleBtn.MouseButton1Click:Connect(function()
         isAutoDiscovering    = false
         abortCurrentMovement = true
         activeLoopId         = activeLoopId + 1
-        if activeTween then pcall(function() activeTween:Cancel() end); activeTween = nil end
-        clearAllServerSyncedHolds()
-        setTargetColliderPassable(nil, false)
-        restoreNormalGravity()
-        if rootPart then rootPart.Anchored = false end
+        stopAllMovementAndRestore()
 
         currentStatusText = "DIMATIKAN MANUAL"
         toggleBtn.Text = "START DISCOVER"
@@ -1921,7 +2433,7 @@ modeBtn.MouseButton1Click:Connect(function()
     refreshDashboardGUI(true)
 end)
 
-local tpModesOrder = { "Instant", "Tween", "HybridY" }
+local tpModesOrder = { "Instant", "Freefall", "Tween" }
 tpModeBtn.MouseButton1Click:Connect(function()
     local cur = Config.Teleport.Mode
     local nextIdx = 1
@@ -1974,4 +2486,4 @@ if not isMinimized then
     refreshDashboardGUI(true)
 end
 
-print("👁️ Auto-Discover Script v4.4 (Auto-Load + Dynamic Research + New HUD) Loaded!")
+print("👁️ Auto-Discover Script v4.5 (Instant-First + Dioda Freefall Bypass + Panic Retry) Loaded!")
