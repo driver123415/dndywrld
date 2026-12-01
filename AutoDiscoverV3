@@ -71,7 +71,7 @@ waitUntilReadyInMatch()
 local Config = {
     AutoStart      = true,         -- true = langsung aktif memantau saat script dijalankan
     AutoMinimize   = true,         -- true = kondisi awal GUI langsung ter-minimize | false = terbuka penuh
-    AutoEvent      = true,         -- true = kondisi awal EVENT langsung ON | false = EVENT OFF
+    AutoEvent      = false,         -- true = kondisi awal EVENT langsung ON | false = EVENT OFF
     ConsoleCommand = true,         -- true = tampilkan log di Console (F9) | false = sembunyikan
 
     -- ==========================================================================
