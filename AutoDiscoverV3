@@ -1,7 +1,7 @@
 -- ==============================================================================
--- 👁️ AUTO-DISCOVER MONSTER v4.5 (INSTANT-FIRST + DIODA FREEFALL BYPASS + PANIC RETRY)
--- + REV 34 ENGINE (FREEFALL BYPASS, UNDER-FLOOR ARC, DUAL-SPEED WALKSIM)
--- + AUTO-LOAD + AUTO-EVENT + DYNAMIC RESEARCH + NEW HUD PATH + SAFE CLEANUP 👁️
+-- 👁️ AUTO-DISCOVER MONSTER v4.5 (INSTANT-FIRST + 3-PHASE MUST-DISCOVER + REV 34)
+-- + FREEFALL BYPASS, UNDER-FLOOR ARC, DUAL-SPEED WALKSIM (3.50 / 1.05)
+-- + AUTO-LOAD + AUTO-EVENT + HYBRID RESEARCH + NEW HUD PATH + SAFE CLEANUP 👁️
 -- ==============================================================================
 
 -- ==============================================================================
@@ -71,28 +71,29 @@ waitUntilReadyInMatch()
 local Config = {
     AutoStart      = true,         -- true = langsung aktif memantau saat script dijalankan
     AutoMinimize   = true,         -- true = kondisi awal GUI langsung ter-minimize | false = terbuka penuh
-    AutoEvent      = false,         -- true = kondisi awal EVENT langsung ON | false = EVENT OFF
+    AutoEvent      = true,         -- true = kondisi awal EVENT langsung ON | false = EVENT OFF
     ConsoleCommand = true,         -- true = tampilkan log di Console (F9) | false = sembunyikan
 
     -- ==========================================================================
     -- [ENGINE TELEPORT REV 34: INSTANT-FIRST + AUTO ESCALATION FREEFALL/WALKSIM]
     -- Pilihan Mode:
-    --   "Instant"  -> Instant TP dulu di awal; otomatis ganti ke Freefall Bypass -> WalkSim
-    --                 jika rollback, SpottedEye tidak muncul, atau target masuk BypassFirstMonsters
+    --   "Instant"  -> Coba Instant TP dulu di percobaan #1; jika rollback langsung eskalasi
+    --                 ke Freefall Bypass -> WalkSim. Percobaan #2 otomatis Freefall -> WalkSim.
     --   "Freefall" -> Langsung pakai Rev 34 Freefall Bypass untuk semua monster (fallback WalkSim)
     --   "Tween"    -> Langsung pakai Dual-Speed WalkSim / Tween (3.50 / 1.05)
     -- ==========================================================================
     Teleport = {
-        Mode                 = "Instant",
-        BypassFirstMonsters  = { "DiodaMonster" }, -- Monster yang langsung skip Instant TP & pakai Freefall Bypass sejak percobaan ke-1
-        TweenSpeed           = 3.50,               -- Kecepatan jalan bebas (WalkSim / Tween)
-        NoClipTweenSpeed     = 1.05,               -- Kecepatan otomatis direm saat menembus tembok/collider
-        FreefallDropDepth    = 14,                 -- Kedalaman tembus lantai (studs) sebelum Freefall
-        FreefallDropSpeed    = 1.25,               -- Multiplier kecepatan Tween saat turun tembus lantai
-        FreefallBypassDelay  = 0.26,               -- Durasi tahan state Freefall sebelum Instant TP ke target
-        UseUnderFloorArcHide = true,               -- true = kabur ke Safe Box pakai lengkungan bawah lantai (Rev 34)
-        HideArcDepth         = 8.5,                -- Kedalaman puncak lengkungan bawah lantai (studs)
-        HideArcSpeed         = 1.65,               -- Kecepatan lengkungan bawah lantai
+        Mode                   = "Instant",
+        MustDiscoverMonsters   = { "DiodaMonster" }, -- Monster VIP: bypass TriggerRules (3 fase: Awal -> MachineCount -> PanicTime = 6x coba)
+        SkipInstantForMustDisc = false,              -- false = tetap coba Instant TP dulu (rollback -> langsung Freefall/WalkSim) | true = langsung Freefall
+        TweenSpeed             = 3.50,               -- Kecepatan jalan bebas (WalkSim / Tween)
+        NoClipTweenSpeed       = 1.05,               -- Kecepatan otomatis direm saat menembus tembok/collider
+        FreefallDropDepth      = 14,                 -- Kedalaman tembus lantai (studs) sebelum Freefall
+        FreefallDropSpeed      = 1.25,               -- Multiplier kecepatan Tween saat turun tembus lantai
+        FreefallBypassDelay    = 0.26,               -- Durasi tahan state Freefall sebelum Instant TP ke target
+        UseUnderFloorArcHide   = true,               -- true = kabur ke Safe Box pakai lengkungan bawah lantai (Rev 34)
+        HideArcDepth           = 8.5,                -- Kedalaman puncak lengkungan bawah lantai (studs)
+        HideArcSpeed           = 1.65,               -- Kecepatan lengkungan bawah lantai
     },
 
     TriggerRules = {
@@ -118,7 +119,7 @@ local Config = {
         DistanceToMonster    = 15,   -- Jarak aman menatap monster saat Hit & Run (studs)
         HeightOffset         = 3,    -- Offset ketinggian saat menatap monster (studs)
         MaxWaitSeconds       = 3.5,  -- Waktu maksimal menatap 1 monster sebelum mundur
-        MaxAttemptsPerFloor  = 2,    -- Maksimal percobaan per monster saat fase normal (sebelum Panic Time)
+        MaxAttemptsPerFloor  = 2,    -- Maksimal percobaan per monster di tiap fase (EARLY / MACHINE)
         RetryOnPanicTime     = true, -- true = jika gagal discover di fase normal, ulangi lagi otomatis saat Panic Time!
         PanicMaxAttempts     = 2,    -- Maksimal percobaan ulang khusus saat Panic Time
         TargetMaxPercent     = 99,   -- 0 = hanya kejar 0% | 99 = kejar semua yang belum 100%
@@ -168,8 +169,8 @@ for _, mName in ipairs(Config.LethalMonsters) do LethalMonsterSet[mName] = true 
 local PassiveMonsterSet = {}
 for _, mName in ipairs(Config.PassiveMonsters) do PassiveMonsterSet[mName] = true end
 
-local BypassFirstSet = {}
-for _, mName in ipairs(Config.Teleport.BypassFirstMonsters or {}) do BypassFirstSet[mName] = true end
+local MustDiscoverSet = {}
+for _, mName in ipairs(Config.Teleport.MustDiscoverMonsters or {}) do MustDiscoverSet[mName] = true end
 
 -- ==============================================================================
 -- [SECTION 2] RUNTIME VARIABLES & SAFE CLEANUP
@@ -177,7 +178,7 @@ for _, mName in ipairs(Config.Teleport.BypassFirstMonsters or {}) do BypassFirst
 local character = player.Character
 local rootPart  = character and character:FindFirstChild("HumanoidRootPart")
 
-local DEFAULT_GRAVITY = (Workspace.Gravity > 10) and Workspace.Gravity or 196.2
+local DEFAULT_GRAVITY   = (Workspace.Gravity > 10) and Workspace.Gravity or 196.2
 local WALKSIM_BIND_NAME = "_AutoDiscoverWalkSim"
 
 local isScriptDestroyed           = false
@@ -209,14 +210,13 @@ local activeHoldConns        = {}
 local runtimeConnections     = {}
 local currentSafePlatform    = nil
 
--- Pelacakan per lantai (dipisah antara sukses permanen vs gagal sementara sebelum Panic Time)
-local discoveredThisFloor         = {} -- [monsterName] = true (terkonfirmasi sukses atau habis kuota Panic)
-local skippedUntilPanicThisFloor  = {} -- [monsterName] = true (gagal di fase normal, tunggu Panic Time!)
-local attemptsThisFloor           = {} -- [monsterName] = jumlah percobaan gagal di fase saat ini
-local isPanicRetryMonster         = {} -- [monsterName] = true (sedang masuk sesi retry Panic Time)
-local panicRetryUnlockedThisFloor = false
-local lastKnownResearch           = {}
-local hasInitResearchSnap         = false
+-- Pelacakan per lantai (mendukung 3 fase untuk MustDiscover: EARLY -> MACHINE -> PANIC)
+local discoveredThisFloor       = {} -- [monsterName] = true (terkonfirmasi sukses atau semua fase habis)
+local waitingNextPhaseThisFloor = {} -- [monsterName] = "MACHINE" atau "PANIC" (menunggu fase berikutnya)
+local currentPhaseThisFloor     = {} -- [monsterName] = "EARLY", "MACHINE", atau "PANIC"
+local attemptsThisFloor         = {} -- [monsterName] = jumlah percobaan gagal pada fase saat ini
+local lastKnownResearch         = {}
+local hasInitResearchSnap       = false
 
 local guiFilterMode = ((Config.Discover.TargetMaxPercent or 0) > 0) and "INCOMPLETE" or "ZERO"
 
@@ -287,13 +287,21 @@ local function getMap()
         cachedRealElevCF            = nil
         cachedRealElevRoom          = nil
         hasEnteredElevatorThisFloor = false
-        panicRetryUnlockedThisFloor = false
         table.clear(discoveredThisFloor)
-        table.clear(skippedUntilPanicThisFloor)
+        table.clear(waitingNextPhaseThisFloor)
+        table.clear(currentPhaseThisFloor)
         table.clear(attemptsThisFloor)
-        table.clear(isPanicRetryMonster)
     end
     return m
+end
+
+local function isFloorInProgress()
+    local mv  = ReplicatedStorage:FindFirstChild("MatchValues")
+    local fip = mv and mv:FindFirstChild("FloorInProgress")
+    if fip and fip:IsA("BoolValue") then
+        return fip.Value
+    end
+    return true
 end
 
 local function getFloorStatusChild(childName)
@@ -821,7 +829,6 @@ local function teleportTween(cf, customSpeed, keepZeroGravity)
 
     updateColliderCaches(false)
 
-    -- Gunakan WalkSim untuk gerakan datar agar anti-rollback; gunakan TweenService untuk beda ketinggian
     if verticalDiff <= 2.2 and hum then
         restoreNormalGravity()
         hum.PlatformStand = false
@@ -961,7 +968,6 @@ local function teleportTween(cf, customSpeed, keepZeroGravity)
 end
 
 -- 3. Rev 34 Freefall Bypass Engine (Tembus Lantai -> Freefall -> Instant TP ke target live)
--- Menerima getTargetCFFn agar koordinat monster dihitung ulang secara live tepat sebelum mendarat!
 local function executeFreefallBypass(getTargetCFFn, keepZeroGravity, retryLevel)
     character = player.Character
     rootPart  = character and character:FindFirstChild("HumanoidRootPart")
@@ -1080,7 +1086,7 @@ local function executeFreefallBypass(getTargetCFFn, keepZeroGravity, retryLevel)
         return false
     end
 
-    -- Tahap 3/3: Hitung ulang CFrame tujuan LIVE (penting jika monster bergerak) lalu Instant Snap 0.20s
+    -- Tahap 3/3: Hitung ulang CFrame tujuan LIVE lalu Instant Snap 0.20s
     local finalDestCF = getTargetCFFn() or initCF
     local destPos     = finalDestCF.Position
 
@@ -1232,10 +1238,13 @@ local function executeUnderFloorArcMove(targetPos, targetCol)
     return Vector2.new(rootPart.Position.X - destPos.X, rootPart.Position.Z - destPos.Z).Magnitude <= 6.5
 end
 
--- Router Perpindahan Pintar untuk Hit & Run Monster (Instant-First + Eskalasi Dioda/Retry)
-local function moveToMonsterWithEscalation(monsterName, getTargetCFFn, attemptIndex, isPanicRetry)
-    local mode         = string.lower(tostring(Config.Teleport.Mode or "instant"))
-    local forceBypass  = (BypassFirstSet[monsterName] == true) or (attemptIndex >= 1) or (isPanicRetry == true)
+-- Router Perpindahan Pintar:
+-- Coba #1 di tiap fase -> Instant TP dulu (jika rollback langsung eskalasi ke Freefall -> WalkSim)
+-- Coba #2 di tiap fase -> Langsung Freefall Bypass -> WalkSim (antisipasi Instant desync tanpa rollback)
+local function moveToMonsterWithEscalation(monsterName, getTargetCFFn, attemptIndex, phaseName)
+    local mode        = string.lower(tostring(Config.Teleport.Mode or "instant"))
+    local skipInstant = (MustDiscoverSet[monsterName] == true and Config.Teleport.SkipInstantForMustDisc == true)
+    local forceBypass = skipInstant or (attemptIndex >= 1)
 
     -- Mode Tween murni
     if mode == "tween" then
@@ -1246,9 +1255,9 @@ local function moveToMonsterWithEscalation(monsterName, getTargetCFFn, attemptIn
         return false, "WalkSim-Tween"
     end
 
-    -- Mode Freefall murni ATAU DiodaMonster / Percobaan ke-2+ / Retry Panic Time
+    -- Mode Freefall murni ATAU percobaan ke-2 (setelah Instant gagal memicu SpottedEye/Research)
     if mode == "freefall" or forceBypass then
-        local reasonTag = BypassFirstSet[monsterName] and "BypassFirst" or (isPanicRetry and "PanicRetry" or "Escalation")
+        local reasonTag = skipInstant and "SkipInstant" or (tostring(phaseName) .. "-Coba#" .. tostring(attemptIndex + 1))
         cprint(string.format("[TELEPORT] (%s) Menuju %s pakai Rev 34 Freefall Bypass...", reasonTag, monsterName))
 
         local okFF = executeFreefallBypass(getTargetCFFn, true, math.min(attemptIndex, 2))
@@ -1256,7 +1265,6 @@ local function moveToMonsterWithEscalation(monsterName, getTargetCFFn, attemptIn
             return true, "FreefallBypass"
         end
 
-        -- Jika Freefall Bypass masih gagal, fallback otomatis ke Dual-Speed WalkSim / Tween
         if not abortCurrentMovement and isAutoDiscovering and not isScriptDestroyed then
             cprint("[TELEPORT] Freefall Bypass gagal/rollback -> otomatis fallback ke Dual-Speed WalkSim/Tween!")
             local cf = getTargetCFFn()
@@ -1267,18 +1275,23 @@ local function moveToMonsterWithEscalation(monsterName, getTargetCFFn, attemptIn
         return false, "FreefallBypass"
     end
 
-    -- Mode Instant (Default untuk percobaan ke-1 monster normal):
-    -- Coba Instant TP + Snap 0.14s dulu -> jika langsung mental balik server, seketika eskalasi ke Freefall Bypass!
+    -- Percobaan #1 (termasuk DiodaMonster jika SkipInstantForMustDisc = false):
+    -- Coba Instant TP dulu -> jika mental balik / rollback telat, detik itu juga eskalasi ke Freefall -> WalkSim!
     local initCF = getTargetCFFn()
     if not initCF then return false, "Instant" end
 
     local okInstant = teleportInstant(initCF, true, 0.14)
     if okInstant then
-        return true, "Instant"
+        task.wait(0.08)
+        local checkCF = getTargetCFFn() or initCF
+        if rootPart and (rootPart.Position - checkCF.Position).Magnitude <= 12.0 then
+            return true, "Instant"
+        end
+        cprint(string.format("[TELEPORT] Instant TP ke %s terdeteksi rollback telat!", monsterName))
     end
 
     if not abortCurrentMovement and isAutoDiscovering and not isScriptDestroyed then
-        cprint(string.format("[TELEPORT] Instant TP ke %s kena revert server -> langsung eskalasi ke Freefall Bypass!", monsterName))
+        cprint(string.format("[TELEPORT] Instant TP ke %s kena rollback -> langsung eskalasi ke Freefall Bypass!", monsterName))
         local okFF = executeFreefallBypass(getTargetCFFn, true, 0)
         if okFF then
             return true, "Instant->Freefall"
@@ -1381,7 +1394,6 @@ local function ensureLockedInsideRealElevator1000Percent(forceRetrigger)
     if not elevCF then return false end
 
     if Config.ElevatorSafety.OneTimeTeleportOnly then
-        -- Instant ke Real Elevator dulu; kalau rollback pakai Freefall Bypass
         local okIn = teleportInstant(elevCF, false, 0.16)
         if not okIn then
             okIn = executeFreefallBypass(function() return elevCF end, false, 0)
@@ -1464,7 +1476,7 @@ local function moveToSafePlace()
 end
 
 -- ==============================================================================
--- [SECTION 5] HYBRID RESEARCH DATA, MANUAL TRACKING & SMART HIT & RUN
+-- [SECTION 5] HYBRID RESEARCH DATA, MANUAL TRACKING & 3-PHASE HIT & RUN
 -- ==============================================================================
 local function getResearchFolder()
     local PlayerData = ReplicatedStorage:FindFirstChild("PlayerData")
@@ -1602,8 +1614,8 @@ local function syncManualEncounters()
             if curPct > prev then
                 lastKnownResearch[mName] = curPct
                 if (delta >= minDelta or curPct >= 100) and not discoveredThisFloor[mName] then
-                    discoveredThisFloor[mName]        = true
-                    skippedUntilPanicThisFloor[mName] = nil
+                    discoveredThisFloor[mName]       = true
+                    waitingNextPhaseThisFloor[mName] = nil
                     cprint(string.format(
                         "[AUTO-TRACK] ✔ %s naik +%d%% (%d%% -> %d%%) secara manual! Skip TP di lantai ini.",
                         mName, delta, prev, curPct
@@ -1686,10 +1698,24 @@ local function executeHitAndRun(monsterModel, loopId)
         return false
     end
 
-    local monsterName         = monsterModel.Name
-    local initPct             = getMonsterResearchPercent(monsterName)
-    local curAttemptIndex     = attemptsThisFloor[monsterName] or 0
-    local inPanicRetry        = (isPanicRetryMonster[monsterName] == true)
+    local monsterName     = monsterModel.Name
+    local isMustDiscover  = (MustDiscoverSet[monsterName] == true)
+    local initPct         = getMonsterResearchPercent(monsterName)
+    local curAttemptIndex = attemptsThisFloor[monsterName] or 0
+    local curPhase        = currentPhaseThisFloor[monsterName]
+    if not curPhase then
+        local panicStart = isPanicTimeActive()
+        local curG       = getMachineProgress()
+        local minG       = Config.TriggerRules.MinMachinesCompleted or 2
+        if panicStart then
+            curPhase = "PANIC"
+        elseif curG >= minG or not isMustDiscover then
+            curPhase = "MACHINE"
+        else
+            curPhase = "EARLY"
+        end
+        currentPhaseThisFloor[monsterName] = curPhase
+    end
     local confirmedByResearch = false
     local retreatedBySpotted  = false
 
@@ -1701,8 +1727,8 @@ local function executeHitAndRun(monsterModel, loopId)
         local hum           = character and character:FindFirstChildOfClass("Humanoid")
         local initHealth    = hum and hum.Health or nil
 
-        local dist      = Config.Discover.DistanceToMonster or 15
-        local heightOff = Config.Discover.HeightOffset or 3
+        local dist       = Config.Discover.DistanceToMonster or 15
+        local heightOff  = Config.Discover.HeightOffset or 3
         local safeOffset = getSafestApproachOffset(monsterModel, mPart.Position, dist, heightOff)
 
         local function getLiveTargetCF()
@@ -1713,11 +1739,11 @@ local function executeHitAndRun(monsterModel, loopId)
             return CFrame.lookAt(mPos + safeOffset, mPos)
         end
 
-        local phaseTag = inPanicRetry and "[PANIC RETRY]" or "[AUTO-DISCOVER]"
-        currentStatusText = "HIT & RUN -> " .. monsterName
+        local phaseTag = string.format("[%s]", curPhase)
+        currentStatusText = string.format("HIT & RUN (%s) -> %s", curPhase, monsterName)
         cprint(string.format("%s 🎯 Mengunci %s (%d%% | Coba #%d)", phaseTag, monsterName, initPct, curAttemptIndex + 1))
 
-        local arrived, usedMethod = moveToMonsterWithEscalation(monsterName, getLiveTargetCF, curAttemptIndex, inPanicRetry)
+        local arrived, usedMethod = moveToMonsterWithEscalation(monsterName, getLiveTargetCF, curAttemptIndex, curPhase)
         cprint(string.format("%s Metode tiba: %s (Status: %s)", phaseTag, tostring(usedMethod), arrived and "TIBA" or "MELESET"))
 
         -- Jangan pakai Anchored = true agar posisi terus tersinkronisasi server dan monster langsung nge-spot
@@ -1821,30 +1847,47 @@ local function executeHitAndRun(monsterModel, loopId)
     lastKnownResearch[monsterName] = math.max(lastKnownResearch[monsterName] or 0, afterPct)
 
     if confirmedByResearch then
-        discoveredThisFloor[monsterName]        = true
-        skippedUntilPanicThisFloor[monsterName] = nil
+        discoveredThisFloor[monsterName]       = true
+        waitingNextPhaseThisFloor[monsterName] = nil
     else
         attemptsThisFloor[monsterName] = (attemptsThisFloor[monsterName] or 0) + 1
-        local maxAtt = inPanicRetry
+        local maxAtt = (curPhase == "PANIC")
             and (Config.Discover.PanicMaxAttempts or 2)
             or (Config.Discover.MaxAttemptsPerFloor or 2)
 
         if attemptsThisFloor[monsterName] >= maxAtt then
-            if (not inPanicRetry) and Config.Discover.RetryOnPanicTime and not isPanicTimeActive() then
-                skippedUntilPanicThisFloor[monsterName] = true
+            local curG       = getMachineProgress()
+            local minG       = Config.TriggerRules.MinMachinesCompleted or 2
+            local isPanicNow = isPanicTimeActive()
+
+            if isMustDiscover and curPhase == "EARLY" and not isPanicNow then
+                if curG < minG then
+                    waitingNextPhaseThisFloor[monsterName] = "MACHINE"
+                    cprint(string.format(
+                        "[MUST-DISCOVER] ⏳ %s gagal %dx di Fase 1 (AWAL). Dijadwalkan ULANG saat Mesin >= %d!",
+                        monsterName, maxAtt, minG
+                    ))
+                else
+                    currentPhaseThisFloor[monsterName]     = "MACHINE"
+                    attemptsThisFloor[monsterName]         = 0
+                    waitingNextPhaseThisFloor[monsterName] = nil
+                    cprint(string.format("[MUST-DISCOVER] ↻ %s lanjut langsung ke Fase 2 (MACHINE)!", monsterName))
+                end
+            elseif curPhase ~= "PANIC" and Config.Discover.RetryOnPanicTime and not isPanicNow then
+                waitingNextPhaseThisFloor[monsterName] = "PANIC"
                 cprint(string.format(
-                    "[AUTO-DISCOVER] ⏳ Gagal discover %s setelah %dx coba (fase normal). Dijadwalkan ULANG saat Panic Time!",
-                    monsterName, maxAtt
+                    "[AUTO-DISCOVER] ⏳ %s gagal %dx di Fase %s. Dijadwalkan ULANG saat Panic Time!",
+                    monsterName, maxAtt, curPhase
                 ))
             else
-                discoveredThisFloor[monsterName]        = true
-                skippedUntilPanicThisFloor[monsterName] = nil
-                cprint(string.format("[AUTO-DISCOVER] ⚠ Gagal discover %s setelah %dx coba. Selesai untuk lantai ini.", monsterName, maxAtt))
+                discoveredThisFloor[monsterName]       = true
+                waitingNextPhaseThisFloor[monsterName] = nil
+                cprint(string.format("[AUTO-DISCOVER] ⚠ Gagal discover %s setelah semua fase selesai untuk lantai ini.", monsterName))
             end
         else
             cprint(string.format(
-                "[AUTO-DISCOVER] ↻ Belum ter-discover (%s), percobaan %d/%d. Berikutnya otomatis eskalasi ke Freefall Bypass!",
-                monsterName, attemptsThisFloor[monsterName], maxAtt
+                "[AUTO-DISCOVER] ↻ Belum ter-discover (%s | Fase %s), percobaan %d/%d. Coba berikutnya otomatis pakai Freefall Bypass!",
+                monsterName, curPhase, attemptsThisFloor[monsterName], maxAtt
             ))
         end
     end
@@ -2229,7 +2272,7 @@ minBtn.MouseButton1Click:Connect(function()
 end)
 
 -- ==============================================================================
--- [SECTION 7] MAIN AUTO-DISCOVER LOOP (+ PANIC TIME SECOND-CHANCE RETRY)
+-- [SECTION 7] MAIN AUTO-DISCOVER LOOP (3-PHASE MUST-DISCOVER + PANIC RETRY)
 -- ==============================================================================
 local function startAutoDiscover()
     activeLoopId = activeLoopId + 1
@@ -2273,46 +2316,66 @@ local function startAutoDiscover()
                 continue
             end
 
-            -- [FITUR BARU]: Saat Panic Time aktif, buka ulang target yang sempat gagal di fase normal!
+            -- Buka ulang target yang sedang menunggu Fase 2 (MACHINE) atau Fase 3 (PANIC)
             local panicNow, secLeft = isPanicTimeActive()
-            if panicNow and Config.Discover.RetryOnPanicTime and not panicRetryUnlockedThisFloor then
-                panicRetryUnlockedThisFloor = true
-                local unlockedNames = {}
-                for mName, _ in pairs(skippedUntilPanicThisFloor) do
-                    if not discoveredThisFloor[mName] then
-                        skippedUntilPanicThisFloor[mName] = nil
-                        attemptsThisFloor[mName]          = 0
-                        isPanicRetryMonster[mName]        = true
-                        table.insert(unlockedNames, mName)
+            local curGen            = getMachineProgress()
+            local minReq            = Config.TriggerRules.MinMachinesCompleted or 2
+            local floorActive       = isFloorInProgress()
+
+            for mName, waitPhase in pairs(waitingNextPhaseThisFloor) do
+                if not discoveredThisFloor[mName] then
+                    if waitPhase == "MACHINE" and (curGen >= minReq or panicNow) then
+                        local nextPhase = panicNow and "PANIC" or "MACHINE"
+                        waitingNextPhaseThisFloor[mName] = nil
+                        currentPhaseThisFloor[mName]     = nextPhase
+                        attemptsThisFloor[mName]         = 0
+                        cprint(string.format("[RETRY UNLOCK] 🔥 %s masuk Fase %s (reset kuota percobaan)!", mName, nextPhase))
+                    elseif waitPhase == "PANIC" and panicNow and Config.Discover.RetryOnPanicTime then
+                        waitingNextPhaseThisFloor[mName] = nil
+                        currentPhaseThisFloor[mName]     = "PANIC"
+                        attemptsThisFloor[mName]         = 0
+                        cprint(string.format("[PANIC RETRY] 🔥 Panic Time aktif! Mengulang discover untuk: %s", mName))
                     end
-                end
-                if #unlockedNames > 0 then
-                    cprint("[PANIC RETRY] 🔥 Panic Time aktif! Mengulang discover dengan Freefall Bypass untuk: " .. table.concat(unlockedNames, ", "))
                 end
             end
 
             local triggerAllowed, triggerReason = isTriggerConditionMet()
-            if not triggerAllowed then
-                currentStatusText = "STANDBY: " .. triggerReason
-                refreshDashboardGUI()
-                task.wait(0.4)
-                continue
-            end
-
             local foundTargetToHit = nil
+
             if map then
                 local monstersFolder = map:FindFirstChild("Monsters")
                 if monstersFolder then
-                    for _, monsterModel in ipairs(monstersFolder:GetChildren()) do
-                        if monsterModel:IsA("Model") and getMonsterPart(monsterModel) then
-                            local mName = monsterModel.Name
-                            local isPassiveSkip = Config.Discover.SkipPassiveMonsters and PassiveMonsterSet[mName]
-                            if (not isPassiveSkip)
-                               and targetSet[mName]
-                               and not discoveredThisFloor[mName]
-                               and not skippedUntilPanicThisFloor[mName] then
-                                foundTargetToHit = monsterModel
-                                break
+                    local children = monstersFolder:GetChildren()
+
+                    -- Prioritas 1: Monster VIP (MustDiscoverMonsters) -> bypass TriggerRules begitu lantai aktif!
+                    if floorActive then
+                        for _, monsterModel in ipairs(children) do
+                            if monsterModel:IsA("Model") and getMonsterPart(monsterModel) then
+                                local mName = monsterModel.Name
+                                if MustDiscoverSet[mName]
+                                   and targetSet[mName]
+                                   and not discoveredThisFloor[mName]
+                                   and not waitingNextPhaseThisFloor[mName] then
+                                    foundTargetToHit = monsterModel
+                                    break
+                                end
+                            end
+                        end
+                    end
+
+                    -- Prioritas 2: Monster biasa -> tetap mengikuti TriggerRules (MachineCount / PanicTime / dll)
+                    if not foundTargetToHit and triggerAllowed then
+                        for _, monsterModel in ipairs(children) do
+                            if monsterModel:IsA("Model") and getMonsterPart(monsterModel) then
+                                local mName = monsterModel.Name
+                                local isPassiveSkip = Config.Discover.SkipPassiveMonsters and PassiveMonsterSet[mName]
+                                if (not isPassiveSkip)
+                                   and targetSet[mName]
+                                   and not discoveredThisFloor[mName]
+                                   and not waitingNextPhaseThisFloor[mName] then
+                                    foundTargetToHit = monsterModel
+                                    break
+                                end
                             end
                         end
                     end
@@ -2323,6 +2386,13 @@ local function startAutoDiscover()
                 refreshDashboardGUI()
                 executeHitAndRun(foundTargetToHit, myLoopId)
                 refreshDashboardGUI()
+            elseif not triggerAllowed then
+                local hasPending = (next(waitingNextPhaseThisFloor) ~= nil)
+                currentStatusText = hasPending
+                    and ("MENUNGGU RETRY FASE BERIKUTNYA | " .. triggerReason)
+                    or ("STANDBY: " .. triggerReason)
+                refreshDashboardGUI()
+                task.wait(0.4)
             else
                 if panicNow and Config.ElevatorSafety.AlwaysLockInElevatorOnPanic then
                     if not hasEnteredElevatorThisFloor or not Config.ElevatorSafety.OneTimeTeleportOnly then
@@ -2330,8 +2400,8 @@ local function startAutoDiscover()
                     end
                     currentStatusText = "SUDAH 1X TP KE LIFT" .. (secLeft and (" (" .. secLeft .. "s)") or "")
                 else
-                    local hasPendingPanic = (next(skippedUntilPanicThisFloor) ~= nil)
-                    currentStatusText = hasPendingPanic
+                    local hasPending = (next(waitingNextPhaseThisFloor) ~= nil)
+                    currentStatusText = hasPending
                         and "MENUNGGU PANIC TIME UNTUK RETRY TARGET"
                         or "AMAN (TIDAK ADA TARGET BARU DI LANTAI INI)"
                 end
@@ -2486,4 +2556,4 @@ if not isMinimized then
     refreshDashboardGUI(true)
 end
 
-print("👁️ Auto-Discover Script v4.5 (Instant-First + Dioda Freefall Bypass + Panic Retry) Loaded!")
+print("👁️ Auto-Discover Script v4.5 (Instant-First + 3-Phase Must-Discover + Rev 34) Loaded!")
