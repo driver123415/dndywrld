@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- 👁️ AUTO-DISCOVER MONSTER v4.5 (INSTANT-FIRST + 3-PHASE MUST-DISCOVER + REV 34)
 -- + FREEFALL BYPASS, UNDER-FLOOR ARC, DUAL-SPEED WALKSIM (3.50 / 1.05)
--- + AUTO-LOAD + AUTO-EVENT + HYBRID RESEARCH + NEW HUD PATH + SAFE CLEANUP 👁️
+-- + LABS NAME NORMALIZER (TwistedDessa -> DessaMonster) + NEW HUD + SAFE CLEANUP 👁️
 -- ==============================================================================
 
 -- ==============================================================================
@@ -71,7 +71,7 @@ waitUntilReadyInMatch()
 local Config = {
     AutoStart      = true,         -- true = langsung aktif memantau saat script dijalankan
     AutoMinimize   = true,         -- true = kondisi awal GUI langsung ter-minimize | false = terbuka penuh
-    AutoEvent      = false,         -- true = kondisi awal EVENT langsung ON | false = EVENT OFF
+    AutoEvent      = true,         -- true = kondisi awal EVENT langsung ON | false = EVENT OFF
     ConsoleCommand = true,         -- true = tampilkan log di Console (F9) | false = sembunyikan
 
     -- ==========================================================================
@@ -1476,7 +1476,7 @@ local function moveToSafePlace()
 end
 
 -- ==============================================================================
--- [SECTION 5] HYBRID RESEARCH DATA, MANUAL TRACKING & 3-PHASE HIT & RUN
+-- [SECTION 5] HYBRID RESEARCH DATA, LABS NORMALIZER, MANUAL TRACKING & 3-PHASE HIT & RUN
 -- ==============================================================================
 local function getResearchFolder()
     local PlayerData = ReplicatedStorage:FindFirstChild("PlayerData")
@@ -1495,10 +1495,20 @@ local function parseResearchValue(researchObj)
     return 0
 end
 
+-- Menyamakan nama model di Map Labs ('TwistedDessa') ke nama resmi di Research ('DessaMonster')
+local function getCanonicalMonsterName(rawName)
+    if type(rawName) ~= "string" or rawName == "" then return "" end
+    local base = string.gsub(rawName, "^[Tt]wisted[%s_%-]*", "")
+    base = string.gsub(base, "[Mm]onster$", "")
+    if base == "" then return rawName end
+    return base .. "Monster"
+end
+
 local function getMonsterResearchPercent(monsterName)
+    local canonName = getCanonicalMonsterName(monsterName)
     local ResearchFolder = getResearchFolder()
     if ResearchFolder then
-        local researchObj = ResearchFolder:FindFirstChild(monsterName)
+        local researchObj = ResearchFolder:FindFirstChild(canonName) or ResearchFolder:FindFirstChild(monsterName)
         if researchObj then
             return parseResearchValue(researchObj)
         end
@@ -1513,7 +1523,8 @@ local function getActiveMonstersInCurrentFloor()
     if monstersFolder then
         for _, m in ipairs(monstersFolder:GetChildren()) do
             if m:IsA("Model") then
-                activeMap[m.Name] = m
+                local canonName = getCanonicalMonsterName(m.Name)
+                activeMap[canonName] = m
             end
         end
     end
@@ -1532,8 +1543,9 @@ local function getAllTwistedResearchReport()
     local under100   = 0
     local seenNames  = {}
 
-    local function addEntry(mName, pct)
-        if seenNames[mName] then return end
+    local function addEntry(rawName, pct)
+        local mName = getCanonicalMonsterName(rawName)
+        if mName == "" or seenNames[mName] then return end
         local isEvent  = (EventMonsterSet[mName] == true)
         local isLethal = (LethalMonsterSet[mName] == true)
         if isEvent and not Config.Discover.IncludeEventMonsters then
@@ -1597,7 +1609,8 @@ local function syncManualEncounters()
     if not hasInitResearchSnap then
         for _, obj in ipairs(ResearchFolder:GetChildren()) do
             if obj:IsA("ValueBase") then
-                lastKnownResearch[obj.Name] = parseResearchValue(obj)
+                local mName = getCanonicalMonsterName(obj.Name)
+                lastKnownResearch[mName] = parseResearchValue(obj)
             end
         end
         hasInitResearchSnap = true
@@ -1606,7 +1619,7 @@ local function syncManualEncounters()
 
     for _, obj in ipairs(ResearchFolder:GetChildren()) do
         if obj:IsA("ValueBase") then
-            local mName  = obj.Name
+            local mName  = getCanonicalMonsterName(obj.Name)
             local curPct = parseResearchValue(obj)
             local prev   = lastKnownResearch[mName] or 0
             local delta  = curPct - prev
@@ -1698,7 +1711,7 @@ local function executeHitAndRun(monsterModel, loopId)
         return false
     end
 
-    local monsterName     = monsterModel.Name
+    local monsterName     = getCanonicalMonsterName(monsterModel.Name)
     local isMustDiscover  = (MustDiscoverSet[monsterName] == true)
     local initPct         = getMonsterResearchPercent(monsterName)
     local curAttemptIndex = attemptsThisFloor[monsterName] or 0
@@ -2351,7 +2364,7 @@ local function startAutoDiscover()
                     if floorActive then
                         for _, monsterModel in ipairs(children) do
                             if monsterModel:IsA("Model") and getMonsterPart(monsterModel) then
-                                local mName = monsterModel.Name
+                                local mName = getCanonicalMonsterName(monsterModel.Name)
                                 if MustDiscoverSet[mName]
                                    and targetSet[mName]
                                    and not discoveredThisFloor[mName]
@@ -2367,7 +2380,7 @@ local function startAutoDiscover()
                     if not foundTargetToHit and triggerAllowed then
                         for _, monsterModel in ipairs(children) do
                             if monsterModel:IsA("Model") and getMonsterPart(monsterModel) then
-                                local mName = monsterModel.Name
+                                local mName = getCanonicalMonsterName(monsterModel.Name)
                                 local isPassiveSkip = Config.Discover.SkipPassiveMonsters and PassiveMonsterSet[mName]
                                 if (not isPassiveSkip)
                                    and targetSet[mName]
@@ -2556,4 +2569,4 @@ if not isMinimized then
     refreshDashboardGUI(true)
 end
 
-print("👁️ Auto-Discover Script v4.5 (Instant-First + 3-Phase Must-Discover + Rev 34) Loaded!")
+print("👁️ Auto-Discover Script v4.5 (Instant-First + 3-Phase Must-Discover + Labs Normalizer) Loaded!")
