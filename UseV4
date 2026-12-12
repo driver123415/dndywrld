@@ -1,0 +1,314 @@
+-- ==============================================================================
+-- SMART AUTO USE V2 (NEW HUD HEARTS + GIFT SUPPORT + ANTI SPAM)
+-- ==============================================================================
+
+local INGAME_PLACE_ID = 16552821455
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local player = Players.LocalPlayer
+
+-- ===================== KONFIGURASI =====================
+local Config = {
+    OnlyInGame       = true,   -- true = hanya jalan di in-game (tidak jalan di lobby)
+    MaxHealth        = 3,      -- Fallback MaxHP jika HUD baru belum terbaca
+    UseInterval      = 0.1,    -- Kecepatan loop scan (detik)
+    SlotCooldown     = 0.5,    -- Cooldown anti-spam per slot (detik)
+    ShowHPMonitor    = true,   -- GUI HP Monitor: true = tampil, false = sembunyi
+    DebugUnknownItem = true,   -- Print nama item tak dikenal di console (F9) 1x saja
+
+    Slots = { Slot1 = true, Slot2 = true, Slot3 = true, Slot4 = false },
+
+    EnableHeal    = true,      -- Bandage & HealthKit
+    EnableBuff    = true,      -- Candy, Chocolate, dll
+    EnableUtility = true,      -- SmokeBomb, AirHorn, dll
+    EnableStamina = true,      -- Pop, PopBottle (hanya saat run generator)
+    EnableMachine = true,      -- Stopwatch, Valve, dll (hanya saat semua jenis generator)
+    EnableGift    = true,      -- Item baru: Gift / Present
+}
+
+-- ===================== KATEGORI ITEM =====================
+local SmallHeal = {"Bandage"}
+local BigHeal   = {"HealthKit"}
+local Buff      = {
+    "ProteinBar", "SpeedCandy", "StaminaCandy", "ExtractionSpeedCandy", "StealthCandy",
+    "SkillCheckCandy", "Chocolate", "ChocolateBox", "Gumball", "Jawbreaker",
+    "BonBon", "ChristmasCookie", "DandyEasterEggs"
+}
+local Utility   = {"SmokeBomb", "EjectButton", "AirHorn", "Tape"}
+local Stamina   = {"Pop", "PopBottle"}
+local Machine   = {"Stopwatch", "Valve", "JumperCable", "Instructions"}
+local Gift      = {"Gift", "Present"} -- Cocok otomatis utk Gift, GiftBox, HolidayGift, dll
+-- =========================================================
+
+if Config.OnlyInGame and game.PlaceId ~= INGAME_PLACE_ID then
+    warn("[SYSTEM] Smart Auto-Use dibatalkan: Tidak berada di INGAME_PLACE_ID")
+    return
+end
+
+print("[SYSTEM] Smart Auto-Use V2 Berjalan! (HUD Hearts + Gift + Anti-Spam)")
+
+local PlayerGui = player:WaitForChild("PlayerGui")
+local SlotOrder = {"Slot1", "Slot2", "Slot3", "Slot4"}
+local lastSlotUse = {}
+local printedUnknown = {}
+
+-- ===================== HELPER =====================
+local function safePath(root, ...)
+    local cur = root
+    for _, name in ipairs({...}) do
+        if not cur then return nil end
+        cur = cur:FindFirstChild(name)
+    end
+    return cur
+end
+
+local function inList(val, list)
+    local low = string.lower(val)
+    for _, v in ipairs(list) do
+        if string.find(low, string.lower(v), 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+-- Baca HP dari HUD baru (auto-detect MaxHP), fallback ke HUD lama jika perlu
+local function getHealthData()
+    -- 1. Cek HUD Baru (PlayerGui.HUD.LeftStatus.Hearts...)
+    local newContent = safePath(PlayerGui, "HUD", "LeftStatus", "Hearts", "Margin", "Bar", "Content")
+    if newContent then
+        local activeHP = 0
+        local detectedMax = 0
+
+        for _, child in ipairs(newContent:GetChildren()) do
+            if child:IsA("Frame") and child.Visible and string.match(child.Name, "^Heart%d+$") then
+                detectedMax = detectedMax + 1
+                local emptyImg = child:FindFirstChild("Empty")
+                if emptyImg and not emptyImg.Visible then
+                    activeHP = activeHP + 1
+                end
+            end
+        end
+
+        if detectedMax > 0 then
+            return activeHP, detectedMax, true
+        end
+    end
+
+    -- 2. Fallback HUD Lama (ScreenGui.Menu...)
+    local oldContent = safePath(
+        PlayerGui, "ScreenGui", "Menu", "BottomLeftCorner",
+        "Status", "Bottom", "StaminaBin", "InfoBin", "HealthBin", "Bar", "Content"
+    )
+    if oldContent then
+        local hp = 0
+        local foundAny = false
+        for i = 1, Config.MaxHealth do
+            local heart = oldContent:FindFirstChild("Heart" .. i)
+            if heart then
+                foundAny = true
+                local pulse = heart:FindFirstChild("Pulse")
+                if pulse and pulse.Visible then
+                    hp = i
+                end
+            end
+        end
+        if foundAny then
+            return hp, Config.MaxHealth, true
+        end
+    end
+
+    -- HUD belum siap
+    return -1, Config.MaxHealth, false
+end
+
+-- ===================== GUI HP MONITOR =====================
+local hpLabel = nil
+if Config.ShowHPMonitor then
+    -- Hapus GUI lama kalau script dijalankan ulang
+    local existing = PlayerGui:FindFirstChild("HPMonitor")
+    if existing then existing:Destroy() end
+
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "HPMonitor"
+    screenGui.ResetOnSpawn = false
+    screenGui.DisplayOrder = 99
+    screenGui.Parent = PlayerGui
+
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(0, 165, 0, 60)
+    frame.Position = UDim2.new(1, -175, 0, 10)
+    frame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+    frame.BackgroundTransparency = 0.3
+    frame.BorderSizePixel = 0
+    frame.Active = true
+    frame.Draggable = true
+    frame.Parent = screenGui
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 8)
+    corner.Parent = frame
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0.4, 0)
+    title.Position = UDim2.new(0, 0, 0, 0)
+    title.BackgroundTransparency = 1
+    title.Text = "⚙ Smart Auto-Use V2"
+    title.TextColor3 = Color3.fromRGB(180, 180, 180)
+    title.TextSize = 11
+    title.Font = Enum.Font.GothamBold
+    title.Parent = frame
+
+    hpLabel = Instance.new("TextLabel")
+    hpLabel.Size = UDim2.new(1, 0, 0.6, 0)
+    hpLabel.Position = UDim2.new(0, 0, 0.4, 0)
+    hpLabel.BackgroundTransparency = 1
+    hpLabel.Text = "❤ HP: --/" .. Config.MaxHealth
+    hpLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+    hpLabel.TextSize = 16
+    hpLabel.Font = Enum.Font.GothamBold
+    hpLabel.Parent = frame
+end
+
+-- ===================== MAIN LOOP =====================
+task.spawn(function()
+    while true do
+        local char = player.Character
+        local inv = char and char:FindFirstChild("Inventory")
+
+        if char and inv then
+            local currentHP, maxHP, hudReady = getHealthData()
+            local missingHP = hudReady and (maxHP - currentHP) or 0
+            local isRunning = false
+            local isExtracting = false
+
+            pcall(function()
+                local menu = safePath(PlayerGui, "ScreenGui", "Menu")
+                if menu then
+                    -- Cek semua jenis generator (Machine items)
+                    local stopGen = menu:FindFirstChild("StopGenerator")
+                    if stopGen and stopGen.Visible then
+                        isExtracting = true
+                    end
+
+                    -- Cek khusus run generator (Pop & PopBottle)
+                    local promptText = menu:FindFirstChild("SpaceBarPromptText")
+                    if promptText and promptText.Text == "Sprint to run faster!" then
+                        isRunning = true
+                    end
+                end
+            end)
+
+            -- Update GUI Monitor
+            if hpLabel then
+                if not hudReady then
+                    hpLabel.Text = "❤ HP: --/" .. maxHP
+                    hpLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+                else
+                    hpLabel.Text = "❤ HP: " .. currentHP .. "/" .. maxHP
+                    if currentHP <= 1 then
+                        hpLabel.TextColor3 = Color3.fromRGB(255, 50, 50)
+                    elseif missingHP >= 1 then
+                        hpLabel.TextColor3 = Color3.fromRGB(255, 180, 0)
+                    else
+                        hpLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
+                    end
+                end
+            end
+
+            -- Flag per kategori per tick
+            local usedHeal    = false
+            local usedBuff    = false
+            local usedUtility = false
+            local usedStamina = false
+            local usedMachine = false
+            local usedGift    = false
+
+            local now = os.clock()
+            local itemEvent = safePath(ReplicatedStorage, "Events", "ItemEvent")
+
+            if itemEvent then
+                for _, slotName in ipairs(SlotOrder) do
+                    if Config.Slots[slotName] then
+                        local slotItem = inv:FindFirstChild(slotName)
+                        if slotItem and slotItem:IsA("ValueBase") and typeof(slotItem.Value) == "string" then
+                            local val = slotItem.Value
+
+                            if val ~= "" and val ~= "None" then
+                                local canTriggerSlot = (now - (lastSlotUse[slotName] or 0)) >= Config.SlotCooldown
+                                local matchedCategory = false
+                                local use = false
+
+                                if inList(val, Machine) then
+                                    matchedCategory = true
+                                    if not usedMachine and Config.EnableMachine and isExtracting then
+                                        use = true
+                                        usedMachine = true
+                                    end
+
+                                elseif inList(val, Stamina) then
+                                    matchedCategory = true
+                                    if not usedStamina and Config.EnableStamina and isRunning then
+                                        use = true
+                                        usedStamina = true
+                                    end
+
+                                elseif inList(val, SmallHeal) then
+                                    matchedCategory = true
+                                    if not usedHeal and Config.EnableHeal and hudReady and (missingHP >= 1) then
+                                        use = true
+                                        usedHeal = true
+                                    end
+
+                                elseif inList(val, BigHeal) then
+                                    matchedCategory = true
+                                    if not usedHeal and Config.EnableHeal and hudReady and (currentHP > 0 and currentHP <= 1) then
+                                        use = true
+                                        usedHeal = true
+                                    end
+
+                                elseif inList(val, Gift) then
+                                    matchedCategory = true
+                                    if not usedGift and Config.EnableGift then
+                                        use = true
+                                        usedGift = true
+                                    end
+
+                                elseif inList(val, Buff) then
+                                    matchedCategory = true
+                                    if not usedBuff and Config.EnableBuff then
+                                        use = true
+                                        usedBuff = true
+                                    end
+
+                                elseif inList(val, Utility) then
+                                    matchedCategory = true
+                                    if not usedUtility and Config.EnableUtility then
+                                        use = true
+                                        usedUtility = true
+                                    end
+                                end
+
+                                -- Debug: tampilkan nama item baru jika belum masuk kategori mana pun
+                                if not matchedCategory and Config.DebugUnknownItem and not printedUnknown[val] then
+                                    printedUnknown[val] = true
+                                    warn("[AUTO-USE DEBUG] Item belum terdaftar di " .. slotName .. ": '" .. val .. "'")
+                                end
+
+                                if use and canTriggerSlot then
+                                    lastSlotUse[slotName] = now
+                                    pcall(function()
+                                        itemEvent:InvokeServer(char, slotItem)
+                                    end)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        task.wait(Config.UseInterval)
+    end
+end)
