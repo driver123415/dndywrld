@@ -1,0 +1,550 @@
+-- ============================================================
+--        AXIOM AUTO BUY CONFIG - CHRISTMAS EVENT (FAST)
+--        Edit config di bawah aja. Jangan otak-atik bawah CONFIG END.
+-- ============================================================
+
+local CONFIG = {
+
+    START_DELAY           = 0,    -- 0 = langsung eksekusi biar tidak keduluan script Lobby
+    DELAY                 = 0.1,  -- Jeda antar pembelian (cepat: 4 toon selesai ~0.4 detik)
+    CURRENCY_SYNC_TIMEOUT = 1.0,  -- Maks tunggu sinkronisasi teks Ornament dari 0 saat baru join Lobby
+
+    -- ── [ CEK PLACE LOBBY ] ───────────────────────────────
+    LOBBY_ONLY      = true,
+    LOBBY_PLACE_ID  = 16116270224,
+    INGAME_PLACE_ID = 16552821455,
+
+    -- ── [ MASTER TOGGLE KATEGORI ] ────────────────────────
+    FITUR_AKTIF = {
+        HOLIDAY_TOWERS = true,  -- [1] Beli Toon Christmas (BuyHolidayTower)
+        NORMAL_TOWERS  = false, -- [2] Beli Toon Biasa (BuyTower) — ubah true jika butuh
+    },
+
+    -- ── [ SYARAT MATA UANG ] ──────────────────────────────
+    MIN_ORNAMENT      = 5500, -- Total Ornament wajib sebelum mulai beli (300+700+1500+3000)
+    WAIT_ALL_CURRENCY = true, -- true: tunggu Ichor Bobette (2500) cukup juga biar beli sekalian
+    SKIP_OWNED_TOONS  = true, -- Skip toon yang sudah dimiliki
+
+    -- ── [ SYARAT RESEARCH TWISTED CHRISTMAS ] ─────────────
+    -- Cek langsung dari Twistedpedia sebelum eksekusi beli
+    -- Default: keempat monster Christmas wajib 100% (bisa set enabled = false / ubah min_pct, misal Ginger = 50)
+    CHECK_RESEARCH = true,
+    REQUIRED_RESEARCH = {
+        { monster = "BobetteMonster", min_pct = 100, enabled = true },
+        { monster = "CoalMonster",    min_pct = 100, enabled = true },
+        { monster = "GingerMonster",  min_pct = 100, enabled = true },
+        { monster = "RudieMonster",   min_pct = 100, enabled = true },
+    },
+
+    -- ── [1] Holiday Towers (BuyHolidayTower) ─────────────
+    -- Bobette ditaruh #1 agar Ichor 2500 aman terserap sebelum script Lobby belanja Toon biasa
+    HOLIDAY_TOWERS = {
+        { name = "Bobette", enabled = true, min_ichor = 2500 },
+        { name = "Coal",    enabled = true },
+        { name = "Ginger",  enabled = true },
+        { name = "Rudie",   enabled = true },
+    },
+
+    -- ── [2] Normal Towers (BuyTower) ─────────────────────
+    TOWERS = {
+        { name = "Shrimpo", enabled = true },
+        -- Contoh: { name = "Boxten", enabled = true },
+    },
+}
+
+-- ============================================================
+--                       CONFIG END
+-- ============================================================
+
+-- Cek Lobby (langsung matikan jika di dalam In-Game)
+if CONFIG.LOBBY_ONLY then
+    if game.PlaceId == CONFIG.INGAME_PLACE_ID or game.PlaceId ~= CONFIG.LOBBY_PLACE_ID then
+        warn(string.format("[~] Script dimatikan: bukan di Lobby (PlaceId: %s).", tostring(game.PlaceId)))
+        return
+    end
+end
+
+local Players             = game:GetService("Players")
+local RS                  = game:GetService("ReplicatedStorage")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local GuiService          = game:GetService("GuiService")
+local LocalPlayer         = Players.LocalPlayer
+local PlayerGui           = LocalPlayer:WaitForChild("PlayerGui", 15)
+local MainGui             = PlayerGui and PlayerGui:WaitForChild("MainGui", 15)
+
+if not MainGui then
+    warn("[✗] MainGui tidak ditemukan. Script dihentikan.")
+    return
+end
+
+local IGNORE_TEMPLATE_NAMES = {
+    Template     = true,
+    ItemTemplate = true,
+}
+
+local remoteCache = {}
+local function getRemote(...)
+    local key = table.concat({...}, "|")
+    if remoteCache[key] then return remoteCache[key] end
+    local obj = RS
+    for _, child in ipairs({...}) do
+        obj = obj:WaitForChild(child, 10)
+        if not obj then return nil end
+    end
+    remoteCache[key] = obj
+    return obj
+end
+
+local function extractNumber(text)
+    if type(text) == "string" then
+        local num = string.match(string.gsub(text, ",", ""), "%d+")
+        return num and tonumber(num) or 0
+    end
+    return 0
+end
+
+local function getCurrencyAmount(frameName)
+    local info  = MainGui:FindFirstChild("Info") or MainGui:WaitForChild("Info", 5)
+    local frame = info and (info:FindFirstChild(frameName) or info:WaitForChild(frameName, 5))
+    local label = frame and (frame:FindFirstChild("TextLabel") or frame:WaitForChild("TextLabel", 5))
+    if not label then return nil end
+    return extractNumber(label.Text)
+end
+
+local function virtualClickButton(button)
+    if not button then return end
+    local inset = GuiService:GetGuiInset()
+    local pos   = button.AbsolutePosition
+    local size  = button.AbsoluteSize
+    VirtualInputManager:SendMouseButtonEvent(pos.X + size.X/2, pos.Y + size.Y/2 + inset.Y, 0, true, game, 0)
+    task.wait(0.03)
+    VirtualInputManager:SendMouseButtonEvent(pos.X + size.X/2, pos.Y + size.Y/2 + inset.Y, 0, false, game, 0)
+end
+
+local function fireButton(button)
+    if not button then return end
+    pcall(function()
+        if getconnections then
+            for _, c in ipairs(getconnections(button.MouseButton1Click)) do c:Fire() end
+            for _, c in ipairs(getconnections(button.Activated)) do c:Fire() end
+        elseif firesignal then
+            firesignal(button.MouseButton1Click)
+            firesignal(button.Activated)
+        end
+    end)
+end
+
+local function getMonsterButton()
+    local menu = MainGui:FindFirstChild("Menu")
+    local left = menu and menu:FindFirstChild("LeftSide")
+    return left and left:FindFirstChild("MonsterButton")
+end
+
+local function closeTwistedpedia()
+    local tp = MainGui:FindFirstChild("Twistedpedia")
+    if not tp or not tp.Visible then return end
+    local exitBtn = tp:FindFirstChild("ExitButton")
+    if exitBtn then
+        fireButton(exitBtn)
+        task.wait(0.1)
+        if tp.Visible then
+            virtualClickButton(exitBtn)
+            task.wait(0.15)
+        end
+    end
+end
+
+-- Cek kepemilikan Toon di UI Lobby (anti lazy-init)
+local function getToonContainer()
+    local oldFrame  = MainGui:FindFirstChild("CharacterFrame")
+    local oldScroll = oldFrame and oldFrame:FindFirstChild("ScrollingFrame")
+    if oldScroll and #oldScroll:GetChildren() > 0 then
+        return oldScroll, "old"
+    end
+
+    local loadout    = MainGui:FindFirstChild("LoadoutFrame")
+    local mainPage   = loadout and loadout:FindFirstChild("MainPage")
+    local leftScroll = mainPage and mainPage:FindFirstChild("LeftScroll")
+    local newGrid    = leftScroll and leftScroll:FindFirstChild("Grid")
+    if newGrid and #newGrid:GetChildren() > 0 then
+        return newGrid, "new"
+    end
+
+    return nil, nil
+end
+
+local function waitToonContainer(timeout)
+    local waited = 0
+    while waited < (timeout or 5) do
+        local c = getToonContainer()
+        if c then return c end
+        task.wait(0.1)
+        waited += 0.1
+    end
+    return nil
+end
+
+local function isToonOwned(toonName)
+    if IGNORE_TEMPLATE_NAMES[toonName] then return false end
+    local container, mode = getToonContainer()
+    local toonUI = container and container:FindFirstChild(toonName)
+    if not toonUI then return false end
+
+    if mode == "old" then
+        return toonUI.Visible == true
+    else
+        local lock = toonUI:FindFirstChild("LockedOverlay") or toonUI:FindFirstChild("Locked")
+        return not (lock and lock.Visible)
+    end
+end
+
+-- Fast Scan Twistedpedia khusus monster Christmas (Early Exit)
+local function checkChristmasResearch()
+    local activeTargets = {}
+    local targetLookup  = {}
+    local totalTargets  = 0
+
+    for _, entry in ipairs(CONFIG.REQUIRED_RESEARCH) do
+        if entry.enabled ~= false then
+            totalTargets += 1
+            table.insert(activeTargets, entry)
+            targetLookup[entry.monster] = entry.monster
+            targetLookup[string.gsub(entry.monster, "Monster", "")] = entry.monster
+        end
+    end
+
+    if totalTargets == 0 then
+        return true
+    end
+
+    local Twistedpedia = MainGui:FindFirstChild("Twistedpedia")
+    local monsterBtn   = getMonsterButton()
+    if not Twistedpedia or not monsterBtn then
+        warn("[✗] Twistedpedia / MonsterButton tidak ditemukan. Skip pembelian demi keamanan.")
+        return false
+    end
+
+    if not Twistedpedia.Visible then
+        fireButton(monsterBtn)
+        task.wait(0.18)
+        if not Twistedpedia.Visible then
+            virtualClickButton(monsterBtn)
+            task.wait(0.25)
+        end
+    end
+
+    local tpMargin    = Twistedpedia:FindFirstChild("Margin")
+    local pages       = tpMargin and tpMargin:FindFirstChild("Pages")
+    local indexFrame  = pages and pages:FindFirstChild("Index")
+    local indexMargin = indexFrame and indexFrame:FindFirstChild("Margin")
+    local detFrame    = pages and pages:FindFirstChild("Details")
+    local detMargin   = detFrame and detFrame:FindFirstChild("Margin")
+    local backBtn     = detMargin and detMargin:FindFirstChild("Back")
+
+    if not indexMargin then
+        warn("[✗] Struktur Twistedpedia.Margin.Pages.Index.Margin tidak ditemukan.")
+        closeTwistedpedia()
+        return false
+    end
+
+    if detFrame and detFrame.Visible and (not indexFrame or not indexFrame.Visible) and backBtn then
+        fireButton(backBtn)
+        task.wait(0.1)
+        if detFrame.Visible then
+            virtualClickButton(backBtn)
+            task.wait(0.15)
+        end
+    end
+
+    local nextBtn  = indexMargin:FindFirstChild("Next")
+    local prevBtn  = indexMargin:FindFirstChild("Previous")
+    local pageLeft = indexMargin:FindFirstChild("PageLeft")
+
+    local function flipPage(btn)
+        if not btn or not btn.Visible then return false end
+        local before = pageLeft and pageLeft.Text or ""
+        fireButton(btn)
+        local t = 0
+        while t < 0.2 do
+            task.wait(0.03)
+            t += 0.03
+            if pageLeft and pageLeft.Text ~= before then
+                return true
+            end
+        end
+        if btn.Visible then
+            virtualClickButton(btn)
+            t = 0
+            while t < 0.25 do
+                task.wait(0.03)
+                t += 0.03
+                if pageLeft and pageLeft.Text ~= before then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    local found      = {}
+    local foundCount = 0
+
+    local function scanCurrentDOM()
+        for _, container in ipairs(indexMargin:GetChildren()) do
+            if container:IsA("ScrollingFrame") then
+                for _, btn in ipairs(container:GetChildren()) do
+                    if btn:IsA("GuiButton") then
+                        local canonical = targetLookup[btn.Name]
+                        if canonical and not found[canonical] then
+                            local state       = btn:GetAttribute("state")
+                            local m           = btn:FindFirstChild("Margin")
+                            local maxFill     = m and m:FindFirstChild("MaxFill")
+                            local currentFill = maxFill and maxFill:FindFirstChild("CurrentFill")
+                            local scale       = 0
+
+                            if maxFill and maxFill.Visible
+                               and currentFill and currentFill:IsA("GuiObject")
+                               and currentFill.Visible then
+                                scale = currentFill.Size.Y.Scale
+                            end
+
+                            found[canonical] = {
+                                state  = state,
+                                scale  = scale,
+                                pct    = math.floor((scale * 100) + 0.5),
+                                isFull = (state == "researched") and (scale >= 0.995),
+                            }
+                            foundCount += 1
+                            if foundCount >= totalTargets then
+                                return true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return foundCount >= totalTargets
+    end
+
+    -- Scan halaman aktif dulu -> lanjut Next (early exit jika semua sudah ketemu)
+    local allFound = scanCurrentDOM()
+    local guard    = 0
+    while not allFound and nextBtn and nextBtn.Visible and guard < 20 do
+        guard += 1
+        if not flipPage(nextBtn) then break end
+        allFound = scanCurrentDOM()
+    end
+
+    -- Jika pas dibuka bukan di halaman 1 dan ada target yang belum ketemu, scan mundur
+    guard = 0
+    while not allFound and prevBtn and prevBtn.Visible and guard < 20 do
+        guard += 1
+        if not flipPage(prevBtn) then break end
+        allFound = scanCurrentDOM()
+    end
+
+    closeTwistedpedia()
+
+    -- Evaluasi hasil research
+    local allMet = true
+    for _, entry in ipairs(activeTargets) do
+        local info   = found[entry.monster]
+        local minPct = entry.min_pct or 100
+        local met    = false
+
+        if info then
+            if minPct >= 100 then
+                met = info.isFull
+            else
+                met = info.isFull or (info.scale >= ((minPct / 100) - 0.005))
+            end
+            print(string.format(" [%s] %s : %d%% (syarat %d%%)",
+                met and "✓" or "✗", entry.monster, info.pct, minPct))
+        else
+            print(string.format(" [✗] %s : Tidak ditemukan / 0%% (syarat %d%%)", entry.monster, minPct))
+        end
+
+        if not met then
+            allMet = false
+        end
+    end
+
+    return allMet
+end
+
+local function parseItem(entry)
+    if type(entry) == "table" then
+        return entry.name, (entry.enabled ~= false), (entry.min_ichor or 0)
+    else
+        return tostring(entry), true, 0
+    end
+end
+
+local function printSection(title)
+    print(string.format("\n%s\n[ %s ]\n%s", string.rep("-", 45), title, string.rep("-", 45)))
+end
+
+local totalSuccess = 0
+local totalFail    = 0
+local totalSkip    = 0
+
+local function invoke(remote, args, label)
+    local ok, res = pcall(function()
+        return remote:InvokeServer(table.unpack(args))
+    end)
+    if ok then
+        totalSuccess += 1
+        print(string.format("[✓] %s%s", label, res ~= nil and (" -> " .. tostring(res)) or ""))
+    else
+        totalFail += 1
+        warn(string.format("[✗] GAGAL: %s | %s", label, tostring(res)))
+    end
+    task.wait(CONFIG.DELAY)
+end
+
+-- ═══════════════════════════════════════
+--  START
+-- ═══════════════════════════════════════
+print(string.rep("=", 50))
+print(" AXIOM AUTO BUY — CHRISTMAS EVENT (FAST LOBBY)")
+print(string.rep("=", 50))
+
+if CONFIG.START_DELAY > 0 then
+    task.wait(CONFIG.START_DELAY)
+end
+
+if CONFIG.SKIP_OWNED_TOONS then
+    waitToonContainer(5)
+end
+
+local aktif = CONFIG.FITUR_AKTIF
+
+-- Filter daftar Holiday Towers yang belum dimiliki
+local pendingHoliday   = {}
+local maxRequiredIchor = 0
+
+if aktif.HOLIDAY_TOWERS then
+    for _, item in ipairs(CONFIG.HOLIDAY_TOWERS) do
+        local name, enabled, minIchor = parseItem(item)
+        if not enabled then
+            totalSkip += 1
+            print("[~] Skip (disabled): " .. name)
+        elseif CONFIG.SKIP_OWNED_TOONS and isToonOwned(name) then
+            totalSkip += 1
+            print("[✓] Sudah dimiliki (skip): " .. name)
+        else
+            table.insert(pendingHoliday, { name = name, min_ichor = minIchor })
+            if minIchor > maxRequiredIchor then
+                maxRequiredIchor = minIchor
+            end
+        end
+    end
+end
+
+-- Filter daftar Normal Towers (jika diaktifkan)
+local pendingNormal = {}
+if aktif.NORMAL_TOWERS and #CONFIG.TOWERS > 0 then
+    for _, item in ipairs(CONFIG.TOWERS) do
+        local name, enabled = parseItem(item)
+        if not enabled then
+            totalSkip += 1
+        elseif CONFIG.SKIP_OWNED_TOONS and isToonOwned(name) then
+            totalSkip += 1
+        else
+            table.insert(pendingNormal, name)
+        end
+    end
+end
+
+if #pendingHoliday == 0 and #pendingNormal == 0 then
+    print("[✓] Semua Toon target sudah dimiliki. Selesai.")
+    print(string.rep("=", 50))
+    return
+end
+
+-- ============================================================
+--  [1] EKSEKUSI CHRISTMAS TOWERS (CEK CURRENCY -> RESEARCH -> BELI)
+-- ============================================================
+if #pendingHoliday > 0 then
+    printSection("CEK MATA UANG LOBBY")
+
+    -- Poll cepat jika teks Ornament baru sinkron dari 0 saat baru join
+    local currentOrnament = getCurrencyAmount("HolidayFrame")
+    local syncWait = 0
+    while (currentOrnament == nil or currentOrnament == 0) and syncWait < CONFIG.CURRENCY_SYNC_TIMEOUT do
+        task.wait(0.1)
+        syncWait += 0.1
+        currentOrnament = getCurrencyAmount("HolidayFrame")
+    end
+    local currentIchor = getCurrencyAmount("IchorFrame") or 0
+
+    if currentOrnament == nil then
+        warn("[✗] Path HolidayFrame.TextLabel tidak ditemukan. Skip Holiday Towers.")
+    else
+        print(string.format(" Ornament : %d / %d", currentOrnament, CONFIG.MIN_ORNAMENT))
+        if maxRequiredIchor > 0 then
+            print(string.format(" Ichor    : %d / %d (syarat Bobette)", currentIchor, maxRequiredIchor))
+        end
+
+        local currencyReady = true
+        if currentOrnament < CONFIG.MIN_ORNAMENT then
+            print(string.format("[~] Ornament belum cukup (%d / %d). Skip tanpa buka Twistedpedia.",
+                currentOrnament, CONFIG.MIN_ORNAMENT))
+            currencyReady = false
+        elseif CONFIG.WAIT_ALL_CURRENCY and maxRequiredIchor > 0 and currentIchor < maxRequiredIchor then
+            print(string.format("[~] Ichor belum cukup untuk Bobette (%d / %d). Tahan dulu.",
+                currentIchor, maxRequiredIchor))
+            currencyReady = false
+        end
+
+        if currencyReady then
+            local researchReady = true
+            if CONFIG.CHECK_RESEARCH then
+                printSection("CEK RESEARCH TWISTED CHRISTMAS")
+                researchReady = checkChristmasResearch()
+                if not researchReady then
+                    print("[~] Research Twisted Christmas belum memenuhi syarat. Tahan pembelian.")
+                end
+            end
+
+            if researchReady then
+                printSection("BUY CHRISTMAS TOWERS (FAST)")
+                local holidayTowerRemote = getRemote("BuyHolidayTower")
+                if not holidayTowerRemote then
+                    warn("[✗] Remote BuyHolidayTower tidak ditemukan.")
+                else
+                    for _, toon in ipairs(pendingHoliday) do
+                        if toon.min_ichor > 0 and currentIchor < toon.min_ichor then
+                            totalSkip += 1
+                            warn(string.format("[~] Skip %s: Ichor kurang (%d / %d)",
+                                toon.name, currentIchor, toon.min_ichor))
+                        else
+                            invoke(holidayTowerRemote, { toon.name }, "HolidayTower: " .. toon.name)
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- ============================================================
+--  [2] EKSEKUSI NORMAL TOWERS (OPSIONAL)
+-- ============================================================
+if #pendingNormal > 0 then
+    printSection("NORMAL TOWERS")
+    local towerRemote = getRemote("BuyTower")
+    if towerRemote then
+        for _, name in ipairs(pendingNormal) do
+            invoke(towerRemote, { name }, "Tower: " .. name)
+        end
+    else
+        warn("[✗] Remote BuyTower tidak ditemukan.")
+    end
+end
+
+-- SUMMARY
+print(string.rep("=", 50))
+print(string.format(" SELESAI — Berhasil: %d | Gagal: %d | Skip: %d", totalSuccess, totalFail, totalSkip))
+print(" That's what the hell is going on boss man. ✓")
+print(string.rep("=", 50))
