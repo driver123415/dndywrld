@@ -1,132 +1,164 @@
 -- ============================================================
---        AXIOM AUTO BUY CONFIG - HALLOWEEN EVENT
---        Edit config di bawah aja. Jangan otak-atik bawah CONFIG END.
+--      AXIOM AUTO BUY CONFIG - CHRISTMAS EVENT (FULL v4)
+--      Edit config di bawah aja. Jangan otak-atik bawah CONFIG END.
 -- ============================================================
 
 local CONFIG = {
 
-    DELAY       = 0.5,
-    START_DELAY = 2,
+    START_DELAY           = 0,    -- 0 = langsung eksekusi biar tidak keduluan script Lobby
+    TOON_DELAY            = 0.1,  -- Jeda cepat khusus beli Toon
+    COSMETIC_DELAY        = 0.65, -- Jeda aman antar Sticker & Background/Backdrop (>0.5s debounce)
+    SKIN_DELAY            = 0.25, -- Jeda cepat khusus Skin
+    STICKER_SPLIT_LIMIT   = 18,   -- Maks sticker di Batch 1 (di bawah batas 20 call/menit)
+    STICKER_WINDOW_RESET  = 36,   -- Total detik sejak sticker #1 sebelum lanjut Batch 2 (#19-#24)
+    CURRENCY_SYNC_TIMEOUT = 1.5,  -- Maks tunggu sinkronisasi teks Ornament dari 0 saat baru join Lobby
+
+    -- ── [ CEK PLACE LOBBY ] ───────────────────────────────
+    LOBBY_ONLY      = true,
+    LOBBY_PLACE_ID  = 16116270224,
+    INGAME_PLACE_ID = 16552821455,
 
     -- ── [ MASTER TOGGLE KATEGORI ] ────────────────────────
-    -- Ubah ke false kalau kategori tersebut TIDAK ingin dijalankan/dibeli
     FITUR_AKTIF = {
-        CLAIM_REWARDS       = false,  -- [0] Auto klaim kalender event
-        HOLIDAY_TOWERS      = true,  -- [1] Beli Toon Halloween
-        NORMAL_TOWERS       = false, -- [2] Beli Toon Biasa
-        SKINS               = true,  -- [3] Beli Skin Halloween
-        HOLIDAY_STICKERS    = true,  -- [4] Beli Stiker Halloween
-        HOLIDAY_BACKGROUNDS = true,  -- [5] Beli Background Halloween
+        HOLIDAY_TOWERS        = true,  -- [1] Beli Toon Christmas (BuyHolidayTower)
+        NORMAL_TOWERS         = false, -- [2] Beli Toon Biasa (BuyTower)
+        HOLIDAY_STICKERS      = true,  -- [3] Beli Sticker Christmas (Split 1-18 & 19-24)
+        HOLIDAY_BACKGROUNDS   = true,  -- [4] Beli Pattern / Scene / Backdrop (RemoteFunction)
+        HOLIDAY_SKINS_REGULAR = true,  -- [5] Beli Skin Reguler (600 Ornament)
+        HOLIDAY_SKINS_PREMIUM = true,  -- [6] Beli Skin Mahal (1200 Ornament + 1200 Ichor)
     },
 
-    -- ── [0] Detail Claim Reward (FireServer — RemoteEvent) ─
-    CLAIM_REWARDS = {
-        action    = "ClaimEventReward",
-        calendar  = "PreEventCalendar",
-        day_start = 1,   -- hari pertama
-        day_end   = 20,  -- hari terakhir, ubah sesuai event
+    -- ── [ SYARAT MATA UANG & PROTEKSI BUDGET ] ────────────
+    DYNAMIC_ORNAMENT_MIN        = true,  -- true: otomatis hitung total Ornament dari Toon yang belum dimiliki
+    MIN_ORNAMENT                = 5500,  -- Fallback jika DYNAMIC_ORNAMENT_MIN = false (300+700+1500+3000)
+    WAIT_ALL_CURRENCY           = true,  -- true: tunggu Ichor Bobette (2500) cukup juga biar beli sekalian
+    SKIP_OWNED_TOONS            = true,  -- Skip toon yang sudah dimiliki
+    WAIT_TOONS_BEFORE_COSMETICS = true,  -- true: tahan beli kosmetik kalau Toon Christmas belum lengkap/belum lolos syarat
+    CHECK_CURRENCY_PER_ITEM     = true,  -- true: cek saldo live UI sebelum invoke tiap kosmetik
+
+    -- ── [ SYARAT RESEARCH TWISTED CHRISTMAS ] ─────────────
+    CHECK_RESEARCH = true,
+    REQUIRED_RESEARCH = {
+        { monster = "BobetteMonster", min_pct = 100, enabled = true },
+        { monster = "CoalMonster",    min_pct = 100, enabled = true },
+        { monster = "GingerMonster",  min_pct = 100, enabled = true },
+        { monster = "RudieMonster",   min_pct = 100, enabled = true },
     },
 
     -- ── [1] Holiday Towers (BuyHolidayTower) ─────────────
-    -- Urutan beli otomatis dari atas ke bawah
     HOLIDAY_TOWERS = {
-        { name = "Ribecca",    enabled = true },
-        { name = "Soulvester", enabled = true },
-        { name = "Gourdy",     enabled = true },
-        { name = "Eclipse",    enabled = true },
+        { name = "Bobette", enabled = true, ornament = 3000, ichor = 2500 },
+        { name = "Coal",    enabled = true, ornament = 1500, ichor = 0    },
+        { name = "Ginger",  enabled = true, ornament = 700,  ichor = 0    },
+        { name = "Rudie",   enabled = true, ornament = 300,  ichor = 0    },
     },
 
     -- ── [2] Normal Towers (BuyTower) ─────────────────────
     TOWERS = {
-        -- Contoh: { name = "Boxten", enabled = true },
+        { name = "Shrimpo", enabled = true },
     },
 
-    -- ── [3] Skins (BuyHolidaySkin) ───────────────────────
-    SKINS = {
-        -- [ MAHAL - 1200 ichor + 1200 pumpkin ]
-        { name = "WickedStitch",        enabled = true }, -- 2026 (1200 harga)
-        { name = "DessertfulScientist", enabled = true }, -- 1200 harga
-        { name = "LostPrince",          enabled = true }, -- 1200 harga
-        { name = "BerryBeast",          enabled = true }, -- 1200 harga
-
-        -- [ MURAH - 600 pumpkin ]
-        { name = "PotionGlass",           enabled = true }, -- 2026 new (600 harga)
-        { name = "MarigoldBloom",     enabled = true }, -- 2026 new (600 harga)
-        { name = "WebWeaver",           enabled = true }, -- 2026 new (600 harga)
-        { name = "CuriousStranger",     enabled = true }, -- 2026 new (600 harga)
-        { name = "BattyShade",          enabled = true }, -- 2026 new (600 harga)
-        { name = "ShadowMoth",          enabled = true }, -- 2026 new (600 harga)
-        { name = "PaintedBrain",        enabled = true }, -- 2026 new (600 harga)
-        { name = "FuzzyBeast",          enabled = true }, -- 2026 (600 harga)
-        { name = "MysteriousSpy",       enabled = true }, -- 2026 new (600 harga)
-        { name = "SteepedShadow",       enabled = true }, -- 2026 new (600 harga)
-        { name = "MossyStone",          enabled = true }, -- 2026 new (600 harga)
-        { name = "ToxicExperiment",     enabled = true }, -- 2026 (600 harga)
-        { name = "Halloween_Astro",     enabled = true }, -- Scarlet Night (600 harga)
-        { name = "SanguineSilence",     enabled = true },
-        { name = "CreepyChord",         enabled = true },
-        { name = "ScaryStylish",        enabled = true },
-        { name = "GhastlyGlow",         enabled = true },
-        { name = "FullMoon",            enabled = true },
-        { name = "LoneWolf",            enabled = true },
-        { name = "LittleRed",           enabled = true },
-        { name = "WrappedChic",         enabled = true },
-        { name = "CrimsonImp",          enabled = true },
-        { name = "CrinklingLeaves",     enabled = true },
-        { name = "MidnightSleeper",     enabled = true },
-        { name = "FreshFall",           enabled = true },
-        { name = "CreepyClown",         enabled = true },
-        { name = "ExtraCheese",         enabled = true },
-        { name = "DoubleBubble",        enabled = true },
-        { name = "HauntedTopic",        enabled = true },
-        { name = "SkeleKitty",          enabled = true },
-        { name = "VioletCaster",        enabled = true },
-        { name = "FairyGodmother",      enabled = true },
-        { name = "GourdGuard",          enabled = true },
-        { name = "HauntedFlame",        enabled = true },
-        { name = "CandyCritter",        enabled = true },
-        { name = "ZappedCreation",      enabled = true },
-        { name = "InfectedCandy",       enabled = true },
-    },
-
-    -- ── [4] Holiday Stickers (BuyHolidaySticker) ─────────
+    -- ── [3] Holiday Stickers (BuyHolidaySticker) ─────────
     HOLIDAY_STICKERS = {
-        -- [ STICKER BARU 2026 ]
-        { name = "I'll miss you! Gourdy",      enabled = true }, -- 2026 new
-        { name = "Blackout! Eclipse",          enabled = true }, -- 2026 new
-        { name = "How do I look? Ribecca",     enabled = true }, -- 2026 new
-        { name = "It's alright Connie",        enabled = true }, -- 2026 new
-        { name = "Who, me? Gourdy",            enabled = true }, -- 2026 new
-        { name = "You're welcome Soulvester",  enabled = true }, -- 2026 new
+        -- [ 250 Ornament ]
+        { name = "Be jolly! Rudie",           ornament = 250, enabled = true },
+        { name = "Holiday cheer! Bobette",    ornament = 250, enabled = true },
+        { name = "I'll do my best Ginger",    ornament = 250, enabled = true },
+        { name = "I'll take a gift! Rudie",   ornament = 250, enabled = true },
+        { name = "I'm done Coal",             ornament = 250, enabled = true },
+        { name = "I'm on my way Coal",        ornament = 250, enabled = true },
+        { name = "It's fine Rudie",           ornament = 250, enabled = true },
+        { name = "May I? Ginger",             ornament = 250, enabled = true },
+        { name = "Merry Chriztmaz! Dioda",    ornament = 250, enabled = true },
+        { name = "Please be careful Bobette", ornament = 250, enabled = true },
+        { name = "Please be patient Ginger",  ornament = 250, enabled = true },
+        { name = "Please? Rudie",             ornament = 250, enabled = true },
+        { name = "Taking a break Coal",       ornament = 250, enabled = true },
+        { name = "You can have it Bobette",   ornament = 250, enabled = true },
+        { name = "I don't need help!!",       ornament = 250, enabled = true },
+        { name = "I'll help!",                ornament = 250, enabled = true },
+        { name = "My ability is ready!",      ornament = 250, enabled = true },
+        { name = "Oopsy daisy!",              ornament = 250, enabled = true },
+        { name = "Out of stamina!",           ornament = 250, enabled = true },
+        { name = "Stand still!!",             ornament = 250, enabled = true },
+        { name = "Thank you!",                ornament = 250, enabled = true },
+        { name = "Wrapping up!",              ornament = 250, enabled = true },
 
-        -- [ STICKER UPDATE / LAMA ]
-        { name = "Got tricked.",               enabled = true },
-        { name = "I can't find you! Gourdy",   enabled = true },
-        { name = "Looking good! Ribecca",      enabled = true },
-        { name = "See you later! Connie",      enabled = true },
-        { name = "Who needs help? Soulvester", enabled = true },
-        { name = "I'll Protect You!",          enabled = true },
-        { name = "Keep It Up!",                enabled = true },
-        { name = "Thank You!! Eclipse",        enabled = true },
-        { name = "Need Anything?",             enabled = true },
-        { name = "Help! Gourdy",               enabled = true },
-        { name = "Scared?",                    enabled = true },
-        { name = "Help! Soulvester",           enabled = true },
-        { name = "Thank You!! Gourdy",         enabled = true },
+        -- [ 500 Ornament ]
+        { name = "Happy holidays!",           ornament = 500, enabled = true },
+        { name = "Merry Christmas!",          ornament = 500, enabled = true },
     },
 
-    -- ── [5] Backgrounds via SharedUtils ──────────────────
+    -- ── [4] Holiday Backgrounds & Backdrops (RemoteFunction) ──
     HOLIDAY_BACKGROUNDS = {
-        -- [ MAHAL - 1200 pumpkin ]
-        { name = "HauntedGala",         enabled = true }, -- 2026 new (1200 harga)
+        -- [ 400 Ornament — BuyHolidayBackground ]
+        { action = "BuyHolidayBackground", name = "BobettePattern",        ornament = 400,  enabled = true },
+        { action = "BuyHolidayBackground", name = "CoalPattern",           ornament = 400,  enabled = true },
+        { action = "BuyHolidayBackground", name = "GingerPattern",         ornament = 400,  enabled = true },
+        { action = "BuyHolidayBackground", name = "RudiePattern",          ornament = 400,  enabled = true },
 
-        -- [ MURAH - 800 pumpkin ]
-        { name = "GardenviewHalloween", enabled = true }, -- 2026 new (800 harga)
-        { name = "LostPrince",          enabled = true }, -- 800 harga
-        { name = "EclipsePattern",      enabled = true }, -- 800 harga
-        { name = "GourdyPattern",       enabled = true }, -- 800 harga
-        { name = "RibeccaPattern",      enabled = true }, -- 800 harga
-        { name = "SoulvesterPattern",   enabled = true }, -- 800 harga
+        -- [ 800 Ornament — BuyHolidayBackground ]
+        { action = "BuyHolidayBackground", name = "ChristmasIntroduction", ornament = 800,  enabled = true },
+        { action = "BuyHolidayBackground", name = "SuperSkateScene",       ornament = 800,  enabled = true },
+
+        -- [ 1200 Ornament — BuyBackdrop ]
+        { action = "BuyBackdrop",          name = "PresentBox",            ornament = 1200, enabled = true },
+    },
+
+    -- ── [5] Holiday Skins Reguler (600 Ornament) ─────────
+    HOLIDAY_SKINS_REGULAR = {
+        { name = "WinterMorning",         ornament = 600, ichor = 0, enabled = true },
+        { name = "WinterBlossom",         ornament = 600, ichor = 0, enabled = true },
+        { name = "HolidayHopper",         ornament = 600, ichor = 0, enabled = true },
+        { name = "FestiveFrills",         ornament = 600, ichor = 0, enabled = true },
+        { name = "HollyBerry",            ornament = 600, ichor = 0, enabled = true },
+        { name = "CrystalClean",          ornament = 600, ichor = 0, enabled = true },
+        { name = "NorthStar",             ornament = 600, ichor = 0, enabled = true },
+        { name = "PenguinBlott",          ornament = 600, ichor = 0, enabled = true },
+        { name = "HollyLace",             ornament = 600, ichor = 0, enabled = true },
+        { name = "QuietCaroler",          ornament = 600, ichor = 0, enabled = true },
+        { name = "FigurePainter",         ornament = 600, ichor = 0, enabled = true },
+        { name = "SnowyRescue",           ornament = 600, ichor = 0, enabled = true },
+        { name = "ChristmasPast",         ornament = 600, ichor = 0, enabled = true },
+        { name = "SweetRoll",             ornament = 600, ichor = 0, enabled = true },
+        { name = "TackySweater",          ornament = 600, ichor = 0, enabled = true },
+        { name = "FrostyFluff",           ornament = 600, ichor = 0, enabled = true },
+        { name = "SnowballFight",         ornament = 600, ichor = 0, enabled = true },
+        { name = "SugarCookie",           ornament = 600, ichor = 0, enabled = true },
+        { name = "SparklingSnow",         ornament = 600, ichor = 0, enabled = true },
+        { name = "MarchingBand",          ornament = 600, ichor = 0, enabled = true },
+        { name = "GleefulGift",           ornament = 600, ichor = 0, enabled = true },
+        { name = "ConfidentCaroler",      ornament = 600, ichor = 0, enabled = true },
+        { name = "CozyChristmas",         ornament = 600, ichor = 0, enabled = true },
+        { name = "FestiveDetective",      ornament = 600, ichor = 0, enabled = true },
+        { name = "HollyJolly",            ornament = 600, ichor = 0, enabled = true },
+        { name = "PrehistoricPeppermint", ornament = 600, ichor = 0, enabled = true },
+        { name = "CrankyChristmas",       ornament = 600, ichor = 0, enabled = true },
+        { name = "SugaryShortcake",       ornament = 600, ichor = 0, enabled = true },
+        { name = "ShiningWreath",         ornament = 600, ichor = 0, enabled = true },
+        { name = "WinterMint",            ornament = 600, ichor = 0, enabled = true },
+        { name = "FestiveDress",          ornament = 600, ichor = 0, enabled = true },
+        { name = "HolidaySpecial",        ornament = 600, ichor = 0, enabled = true },
+        { name = "EveSleeper",            ornament = 600, ichor = 0, enabled = true },
+        { name = "PresentCoal",           ornament = 600, ichor = 0, enabled = true },
+        { name = "FrostyMittens",         ornament = 600, ichor = 0, enabled = true },
+        { name = "GingerMinty",           ornament = 600, ichor = 0, enabled = true },
+        { name = "DapperlyFestive",       ornament = 600, ichor = 0, enabled = true },
+        { name = "RudieBlueBell",         ornament = 600, ichor = 0, enabled = true },
+    },
+
+    -- ── [6] Holiday Skins Premium (1200 Ornament + 1200 Ichor) ──
+    HOLIDAY_SKINS_PREMIUM = {
+        { name = "PantomimePlum",         ornament = 1200, ichor = 1200, enabled = true },
+        { name = "JollyJokecracker",      ornament = 1200, ichor = 1200, enabled = true },
+        { name = "CoalCostume",           ornament = 1200, ichor = 1200, enabled = true },
+        { name = "WinterRescueWaxwell",   ornament = 1200, ichor = 1200, enabled = true },
+        { name = "RoyalRodent",           ornament = 1200, ichor = 1200, enabled = true },
+        { name = "IceFisher",             ornament = 1200, ichor = 1200, enabled = true },
+        { name = "GiftwrapAndRibbons",    ornament = 1200, ichor = 1200, enabled = true },
+        { name = "ListMaker",             ornament = 1200, ichor = 1200, enabled = true },
+        { name = "BundledUp",             ornament = 1200, ichor = 1200, enabled = true },
+        { name = "LittleHelper",          ornament = 1200, ichor = 1200, enabled = true },
     },
 }
 
@@ -134,7 +166,30 @@ local CONFIG = {
 --                       CONFIG END
 -- ============================================================
 
-local RS = game:GetService("ReplicatedStorage")
+if CONFIG.LOBBY_ONLY then
+    if game.PlaceId == CONFIG.INGAME_PLACE_ID or game.PlaceId ~= CONFIG.LOBBY_PLACE_ID then
+        warn(string.format("[~] Script dimatikan: bukan di Lobby (PlaceId: %s).", tostring(game.PlaceId)))
+        return
+    end
+end
+
+local Players             = game:GetService("Players")
+local RS                  = game:GetService("ReplicatedStorage")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local GuiService          = game:GetService("GuiService")
+local LocalPlayer         = Players.LocalPlayer
+local PlayerGui           = LocalPlayer:WaitForChild("PlayerGui", 15)
+local MainGui             = PlayerGui and PlayerGui:WaitForChild("MainGui", 15)
+
+if not MainGui then
+    warn("[✗] MainGui tidak ditemukan. Script dihentikan.")
+    return
+end
+
+local IGNORE_TEMPLATE_NAMES = {
+    Template     = true,
+    ItemTemplate = true,
+}
 
 local remoteCache = {}
 local function getRemote(...)
@@ -142,162 +197,641 @@ local function getRemote(...)
     if remoteCache[key] then return remoteCache[key] end
     local obj = RS
     for _, child in ipairs({...}) do
-        obj = obj:WaitForChild(child)
+        obj = obj:WaitForChild(child, 10)
+        if not obj then return nil end
     end
     remoteCache[key] = obj
     return obj
 end
 
-local totalSuccess = 0
-local totalFail    = 0
-
-local function invoke(remote, args, label)
-    local ok, err = pcall(function()
-        remote:InvokeServer(table.unpack(args))
-    end)
-    if ok then
-        totalSuccess += 1
-        print(string.format("[✓] %s", label))
-    else
-        totalFail += 1
-        warn(string.format("[✗] GAGAL: %s | %s", label, tostring(err)))
+local function extractNumber(text)
+    if type(text) == "string" then
+        local num = string.match(string.gsub(text, ",", ""), "%d+")
+        return num and tonumber(num) or 0
     end
-    task.wait(CONFIG.DELAY)
+    return 0
 end
 
-local function fire(remote, args, label)
-    local ok, err = pcall(function()
-        remote:FireServer(table.unpack(args))
-    end)
-    if ok then
-        totalSuccess += 1
-        print(string.format("[✓] %s", label))
-    else
-        totalFail += 1
-        warn(string.format("[✗] GAGAL: %s | %s", label, tostring(err)))
-    end
-    task.wait(CONFIG.DELAY)
+local function getCurrencyAmount(frameName)
+    local info  = MainGui:FindFirstChild("Info") or MainGui:WaitForChild("Info", 5)
+    local frame = info and (info:FindFirstChild(frameName) or info:WaitForChild(frameName, 5))
+    local label = frame and (frame:FindFirstChild("TextLabel") or frame:WaitForChild("TextLabel", 5))
+    if not label then return nil end
+    return extractNumber(label.Text)
 end
 
--- Fungsi pintar: mendukung format { name = "Item", enabled = true } maupun string langsung "Item"
-local function parseItem(entry)
+local function waitSyncedCurrencies()
+    local ornament = getCurrencyAmount("HolidayFrame")
+    local syncWait = 0
+    while (ornament == nil or ornament == 0) and syncWait < CONFIG.CURRENCY_SYNC_TIMEOUT do
+        task.wait(0.1)
+        syncWait += 0.1
+        ornament = getCurrencyAmount("HolidayFrame")
+    end
+    local ichor = getCurrencyAmount("IchorFrame")
+    return ornament, ichor
+end
+
+local function virtualClickButton(button)
+    if not button then return end
+    local inset = GuiService:GetGuiInset()
+    local pos   = button.AbsolutePosition
+    local size  = button.AbsoluteSize
+    VirtualInputManager:SendMouseButtonEvent(pos.X + size.X/2, pos.Y + size.Y/2 + inset.Y, 0, true, game, 0)
+    task.wait(0.03)
+    VirtualInputManager:SendMouseButtonEvent(pos.X + size.X/2, pos.Y + size.Y/2 + inset.Y, 0, false, game, 0)
+end
+
+local function fireButton(button)
+    if not button then return end
+    pcall(function()
+        if getconnections then
+            for _, c in ipairs(getconnections(button.MouseButton1Click)) do c:Fire() end
+            for _, c in ipairs(getconnections(button.Activated)) do c:Fire() end
+        elseif firesignal then
+            firesignal(button.MouseButton1Click)
+            firesignal(button.Activated)
+        end
+    end)
+end
+
+local function getMonsterButton()
+    local menu = MainGui:FindFirstChild("Menu")
+    local left = menu and menu:FindFirstChild("LeftSide")
+    return left and left:FindFirstChild("MonsterButton")
+end
+
+local function closeTwistedpedia()
+    local tp = MainGui:FindFirstChild("Twistedpedia")
+    if not tp or not tp.Visible then return end
+    local exitBtn = tp:FindFirstChild("ExitButton")
+    if exitBtn then
+        fireButton(exitBtn)
+        task.wait(0.1)
+        if tp.Visible then
+            virtualClickButton(exitBtn)
+            task.wait(0.15)
+        end
+    end
+end
+
+local function getToonContainer()
+    local oldFrame  = MainGui:FindFirstChild("CharacterFrame")
+    local oldScroll = oldFrame and oldFrame:FindFirstChild("ScrollingFrame")
+    if oldScroll and #oldScroll:GetChildren() > 0 then
+        return oldScroll, "old"
+    end
+
+    local loadout    = MainGui:FindFirstChild("LoadoutFrame")
+    local mainPage   = loadout and loadout:FindFirstChild("MainPage")
+    local leftScroll = mainPage and mainPage:FindFirstChild("LeftScroll")
+    local newGrid    = leftScroll and leftScroll:FindFirstChild("Grid")
+    if newGrid and #newGrid:GetChildren() > 0 then
+        return newGrid, "new"
+    end
+
+    return nil, nil
+end
+
+local function waitToonContainer(timeout)
+    local waited = 0
+    while waited < (timeout or 5) do
+        local c = getToonContainer()
+        if c then return c end
+        task.wait(0.1)
+        waited += 0.1
+    end
+    return nil
+end
+
+local function isToonOwned(toonName)
+    if IGNORE_TEMPLATE_NAMES[toonName] then return false end
+    local container, mode = getToonContainer()
+    local toonUI = container and container:FindFirstChild(toonName)
+    if not toonUI then return false end
+
+    if mode == "old" then
+        return toonUI.Visible == true
+    else
+        local lock = toonUI:FindFirstChild("LockedOverlay") or toonUI:FindFirstChild("Locked")
+        return not (lock and lock.Visible)
+    end
+end
+
+local function checkChristmasResearch()
+    local activeTargets = {}
+    local targetLookup  = {}
+    local totalTargets  = 0
+
+    for _, entry in ipairs(CONFIG.REQUIRED_RESEARCH) do
+        if entry.enabled ~= false then
+            totalTargets += 1
+            table.insert(activeTargets, entry)
+            targetLookup[entry.monster] = entry.monster
+            targetLookup[string.gsub(entry.monster, "Monster", "")] = entry.monster
+        end
+    end
+
+    if totalTargets == 0 then
+        return true
+    end
+
+    local Twistedpedia = MainGui:FindFirstChild("Twistedpedia")
+    local monsterBtn   = getMonsterButton()
+    if not Twistedpedia or not monsterBtn then
+        warn("[✗] Twistedpedia / MonsterButton tidak ditemukan. Skip pembelian demi keamanan.")
+        return false
+    end
+
+    if not Twistedpedia.Visible then
+        fireButton(monsterBtn)
+        task.wait(0.18)
+        if not Twistedpedia.Visible then
+            virtualClickButton(monsterBtn)
+            task.wait(0.25)
+        end
+    end
+
+    local tpMargin    = Twistedpedia:FindFirstChild("Margin")
+    local pages       = tpMargin and tpMargin:FindFirstChild("Pages")
+    local indexFrame  = pages and pages:FindFirstChild("Index")
+    local indexMargin = indexFrame and indexFrame:FindFirstChild("Margin")
+    local detFrame    = pages and pages:FindFirstChild("Details")
+    local detMargin   = detFrame and detFrame:FindFirstChild("Margin")
+    local backBtn     = detMargin and detMargin:FindFirstChild("Back")
+
+    if not indexMargin then
+        warn("[✗] Struktur Twistedpedia.Margin.Pages.Index.Margin tidak ditemukan.")
+        closeTwistedpedia()
+        return false
+    end
+
+    if detFrame and detFrame.Visible and (not indexFrame or not indexFrame.Visible) and backBtn then
+        fireButton(backBtn)
+        task.wait(0.1)
+        if detFrame.Visible then
+            virtualClickButton(backBtn)
+            task.wait(0.15)
+        end
+    end
+
+    local nextBtn  = indexMargin:FindFirstChild("Next")
+    local prevBtn  = indexMargin:FindFirstChild("Previous")
+    local pageLeft = indexMargin:FindFirstChild("PageLeft")
+
+    local function flipPage(btn)
+        if not btn or not btn.Visible then return false end
+        local before = pageLeft and pageLeft.Text or ""
+        fireButton(btn)
+        local t = 0
+        while t < 0.2 do
+            task.wait(0.03)
+            t += 0.03
+            if pageLeft and pageLeft.Text ~= before then
+                return true
+            end
+        end
+        if btn.Visible then
+            virtualClickButton(btn)
+            t = 0
+            while t < 0.25 do
+                task.wait(0.03)
+                t += 0.03
+                if pageLeft and pageLeft.Text ~= before then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    local found      = {}
+    local foundCount = 0
+
+    local function scanCurrentDOM()
+        for _, container in ipairs(indexMargin:GetChildren()) do
+            if container:IsA("ScrollingFrame") then
+                for _, btn in ipairs(container:GetChildren()) do
+                    if btn:IsA("GuiButton") then
+                        local canonical = targetLookup[btn.Name]
+                        if canonical and not found[canonical] then
+                            local state       = btn:GetAttribute("state")
+                            local m           = btn:FindFirstChild("Margin")
+                            local maxFill     = m and m:FindFirstChild("MaxFill")
+                            local currentFill = maxFill and maxFill:FindFirstChild("CurrentFill")
+                            local scale       = 0
+
+                            if maxFill and maxFill.Visible
+                               and currentFill and currentFill:IsA("GuiObject")
+                               and currentFill.Visible then
+                                scale = currentFill.Size.Y.Scale
+                            end
+
+                            found[canonical] = {
+                                state  = state,
+                                scale  = scale,
+                                pct    = math.floor((scale * 100) + 0.5),
+                                isFull = (state == "researched") and (scale >= 0.995),
+                            }
+                            foundCount += 1
+                            if foundCount >= totalTargets then
+                                return true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return foundCount >= totalTargets
+    end
+
+    local allFound = scanCurrentDOM()
+    local guard    = 0
+    while not allFound and nextBtn and nextBtn.Visible and guard < 20 do
+        guard += 1
+        if not flipPage(nextBtn) then break end
+        allFound = scanCurrentDOM()
+    end
+
+    guard = 0
+    while not allFound and prevBtn and prevBtn.Visible and guard < 20 do
+        guard += 1
+        if not flipPage(prevBtn) then break end
+        allFound = scanCurrentDOM()
+    end
+
+    closeTwistedpedia()
+
+    local allMet = true
+    for _, entry in ipairs(activeTargets) do
+        local info   = found[entry.monster]
+        local minPct = entry.min_pct or 100
+        local met    = false
+
+        if info then
+            if minPct >= 100 then
+                met = info.isFull
+            else
+                met = info.isFull or (info.scale >= ((minPct / 100) - 0.005))
+            end
+            print(string.format(" [%s] %s : %d%% (syarat %d%%)",
+                met and "✓" or "✗", entry.monster, info.pct, minPct))
+        else
+            print(string.format(" [✗] %s : Tidak ditemukan / 0%% (syarat %d%%)", entry.monster, minPct))
+        end
+
+        if not met then
+            allMet = false
+        end
+    end
+
+    return allMet
+end
+
+local function parseToon(entry)
     if type(entry) == "table" then
-        return entry.name, (entry.enabled ~= false)
+        return entry.name, (entry.enabled ~= false), (entry.ornament or 0), (entry.ichor or entry.min_ichor or 0)
     else
-        return tostring(entry), true
+        return tostring(entry), true, 0, 0
     end
 end
 
 local function printSection(title)
-    print(string.format("\n%s\n[ %s ]\n%s", string.rep("-", 45), title, string.rep("-", 45)))
+    print(string.format("\n%s\n[ %s ]\n%s", string.rep("-", 48), title, string.rep("-", 48)))
+end
+
+local totalSuccess  = 0
+local totalRejected = 0
+local totalFail     = 0
+local totalSkip     = 0
+
+local function invoke(remote, args, label, waitTime)
+    local ok, res, extra = pcall(function()
+        return remote:InvokeServer(table.unpack(args))
+    end)
+    local extraStr = extra ~= nil and (" | " .. tostring(extra)) or ""
+    if not ok then
+        totalFail += 1
+        warn(string.format("[✗] ERROR: %s | %s", label, tostring(res)))
+    elseif res == false then
+        totalRejected += 1
+        print(string.format("[~] %s -> false%s (owned/ditolak)", label, extraStr))
+    else
+        totalSuccess += 1
+        print(string.format("[✓] %s%s%s", label, res ~= nil and (" -> " .. tostring(res)) or "", extraStr))
+    end
+    task.wait(waitTime or CONFIG.COSMETIC_DELAY)
+    return ok and (res ~= false)
+end
+
+local function canAffordItem(ornamentCost, ichorCost)
+    if not CONFIG.CHECK_CURRENCY_PER_ITEM then
+        return true
+    end
+    local curOrn = getCurrencyAmount("HolidayFrame")
+    local curIch = getCurrencyAmount("IchorFrame")
+    if curOrn == nil then return true end
+
+    if ornamentCost and ornamentCost > 0 and curOrn < ornamentCost then
+        return false, string.format("Ornament kurang (%d / %d)", curOrn, ornamentCost)
+    end
+    if ichorCost and ichorCost > 0 and (curIch or 0) < ichorCost then
+        return false, string.format("Ichor kurang (%d / %d)", curIch or 0, ichorCost)
+    end
+    return true
 end
 
 -- ═══════════════════════════════════════
 --  START
 -- ═══════════════════════════════════════
-print(string.rep("=", 50))
-print(" AXIOM AUTO BUY — HALLOWEEN EVENT")
-print(string.format(" Mulai dalam %d detik...", CONFIG.START_DELAY))
-print(string.rep("=", 50))
-task.wait(CONFIG.START_DELAY)
+print(string.rep("=", 52))
+print(" AXIOM AUTO BUY — CHRISTMAS EVENT (FULL v4)")
+print(string.rep("=", 52))
+
+if CONFIG.START_DELAY > 0 then
+    task.wait(CONFIG.START_DELAY)
+end
+
+if CONFIG.SKIP_OWNED_TOONS then
+    waitToonContainer(5)
+end
 
 local aktif = CONFIG.FITUR_AKTIF
+local initOrnament, initIchor = waitSyncedCurrencies()
+print(string.format(" Saldo Awal | Ornament: %s | Ichor: %s",
+    tostring(initOrnament or "N/A"), tostring(initIchor or "N/A")))
 
--- [0] Claim Rewards
-printSection("CLAIM EVENT REWARDS")
-if aktif.CLAIM_REWARDS then
-    local cr = CONFIG.CLAIM_REWARDS
-    local claimRemote = getRemote("SharedUtils", "Network", "RemoteEvent")
-    for day = cr.day_start, cr.day_end do
-        fire(claimRemote, {cr.action, cr.calendar, day},
-            string.format("Claim: %s | %s | Day %d", cr.action, cr.calendar, day))
-    end
-else
-    print("[~] Kategori CLAIM_REWARDS dinonaktifkan (Skip).")
-end
+-- ============================================================
+--  [1] CHRISTMAS TOWERS (CEK CURRENCY -> RESEARCH -> BELI FAST)
+-- ============================================================
+local pendingHoliday    = {}
+local neededOrnament    = 0
+local neededIchor       = 0
+local holidayToonsReady = true
 
--- [1] Holiday Towers
-printSection("HOLIDAY TOWERS")
 if aktif.HOLIDAY_TOWERS then
-    local holidayTowerRemote = getRemote("BuyHolidayTower")
     for _, item in ipairs(CONFIG.HOLIDAY_TOWERS) do
-        local name, enabled = parseItem(item)
-        if enabled then
-            invoke(holidayTowerRemote, {name}, "HolidayTower: " .. name)
+        local name, enabled, ornCost, ichCost = parseToon(item)
+        if not enabled then
+            totalSkip += 1
+            print("[~] Skip Toon (disabled): " .. name)
+        elseif CONFIG.SKIP_OWNED_TOONS and isToonOwned(name) then
+            totalSkip += 1
+            print("[✓] Toon sudah dimiliki (skip): " .. name)
         else
-            print("[~] Skip HolidayTower: " .. name)
+            table.insert(pendingHoliday, { name = name, ornament = ornCost, ichor = ichCost })
+            neededOrnament += ornCost
+            neededIchor    += ichCost
         end
     end
-else
-    print("[~] Kategori HOLIDAY_TOWERS dinonaktifkan (Skip).")
 end
 
--- [2] Normal Towers
-printSection("NORMAL TOWERS")
+if #pendingHoliday > 0 then
+    holidayToonsReady = false
+    printSection("CEK MATA UANG — HOLIDAY TOWERS")
+
+    local targetOrnament  = CONFIG.DYNAMIC_ORNAMENT_MIN and neededOrnament or CONFIG.MIN_ORNAMENT
+    local currentOrnament = getCurrencyAmount("HolidayFrame")
+    local currentIchor    = getCurrencyAmount("IchorFrame") or 0
+
+    if currentOrnament == nil then
+        warn("[✗] Path HolidayFrame.TextLabel tidak ditemukan. Skip Holiday Towers.")
+    else
+        print(string.format(" Ornament : %d / %d", currentOrnament, targetOrnament))
+        if neededIchor > 0 then
+            print(string.format(" Ichor    : %d / %d (syarat Bobette)", currentIchor, neededIchor))
+        end
+
+        local currencyReady = true
+        if currentOrnament < targetOrnament then
+            print(string.format("[~] Ornament belum cukup (%d / %d). Skip tanpa buka Twistedpedia.",
+                currentOrnament, targetOrnament))
+            currencyReady = false
+        elseif CONFIG.WAIT_ALL_CURRENCY and neededIchor > 0 and currentIchor < neededIchor then
+            print(string.format("[~] Ichor belum cukup untuk Bobette (%d / %d). Tahan dulu.",
+                currentIchor, neededIchor))
+            currencyReady = false
+        end
+
+        if currencyReady then
+            local researchReady = true
+            if CONFIG.CHECK_RESEARCH then
+                printSection("CEK RESEARCH TWISTED CHRISTMAS")
+                researchReady = checkChristmasResearch()
+                if not researchReady then
+                    print("[~] Research Twisted Christmas belum memenuhi syarat. Tahan pembelian.")
+                end
+            end
+
+            if researchReady then
+                printSection("BUY CHRISTMAS TOWERS (FAST)")
+                local holidayTowerRemote = getRemote("BuyHolidayTower")
+                if not holidayTowerRemote then
+                    warn("[✗] Remote BuyHolidayTower tidak ditemukan.")
+                else
+                    local allInvoked = true
+                    for _, toon in ipairs(pendingHoliday) do
+                        local liveIchor = getCurrencyAmount("IchorFrame") or currentIchor
+                        if toon.ichor > 0 and liveIchor < toon.ichor then
+                            totalSkip += 1
+                            allInvoked = false
+                            warn(string.format("[~] Skip %s: Ichor kurang (%d / %d)",
+                                toon.name, liveIchor, toon.ichor))
+                        else
+                            invoke(holidayTowerRemote, { toon.name }, "HolidayTower: " .. toon.name, CONFIG.TOON_DELAY)
+                        end
+                    end
+                    holidayToonsReady = allInvoked
+                end
+            end
+        end
+    end
+end
+
+-- ============================================================
+--  [2] NORMAL TOWERS (OPSIONAL)
+-- ============================================================
 if aktif.NORMAL_TOWERS and #CONFIG.TOWERS > 0 then
-    local towerRemote = getRemote("BuyTower")
+    local pendingNormal = {}
     for _, item in ipairs(CONFIG.TOWERS) do
-        local name, enabled = parseItem(item)
-        if enabled then
-            invoke(towerRemote, {name}, "Tower: " .. name)
+        local name, enabled = parseToon(item)
+        if not enabled then
+            totalSkip += 1
+        elseif CONFIG.SKIP_OWNED_TOONS and isToonOwned(name) then
+            totalSkip += 1
         else
-            print("[~] Skip Tower: " .. name)
+            table.insert(pendingNormal, name)
         end
     end
-else
-    print("[~] Kategori NORMAL_TOWERS dinonaktifkan / kosong (Skip).")
+
+    if #pendingNormal > 0 then
+        printSection("NORMAL TOWERS")
+        local towerRemote = getRemote("BuyTower")
+        if towerRemote then
+            for _, name in ipairs(pendingNormal) do
+                invoke(towerRemote, { name }, "Tower: " .. name, CONFIG.TOON_DELAY)
+            end
+        else
+            warn("[✗] Remote BuyTower tidak ditemukan.")
+        end
+    end
 end
 
--- [3] Skins
-printSection("SKINS")
-if aktif.SKINS then
-    local skinRemote = getRemote("BuyHolidaySkin")
-    for _, item in ipairs(CONFIG.SKINS) do
-        local name, enabled = parseItem(item)
-        if enabled then
-            invoke(skinRemote, {name}, "Skin: " .. name)
-        else
-            print("[~] Skip Skin: " .. name)
-        end
-    end
-else
-    print("[~] Kategori SKINS dinonaktifkan (Skip).")
+-- ============================================================
+--  CEK PROTEKSI BUDGET SEBELUM KOSMETIK
+-- ============================================================
+local allowCosmetics = true
+if CONFIG.WAIT_TOONS_BEFORE_COSMETICS and aktif.HOLIDAY_TOWERS and not holidayToonsReady then
+    allowCosmetics = false
+    print("\n[~] Proteksi aktif: Toon Christmas belum lengkap/belum lolos syarat. Kosmetik ditahan agar Ornament & Ichor aman.")
 end
 
--- [4] Holiday Stickers
-printSection("HOLIDAY STICKERS")
-if aktif.HOLIDAY_STICKERS then
-    local stickerRemote = getRemote("BuyHolidaySticker")
-    for _, item in ipairs(CONFIG.HOLIDAY_STICKERS) do
-        local name, enabled = parseItem(item)
-        if enabled then
-            invoke(stickerRemote, {name}, "Sticker: " .. name)
-        else
-            print("[~] Skip Sticker: " .. name)
+-- ============================================================
+--  [3A] HOLIDAY STICKERS — BATCH 1 (#1 - #18)
+-- ============================================================
+local stickerRemote      = nil
+local stickerBatch2      = {}
+local stickerStartClock  = nil
+
+if allowCosmetics and aktif.HOLIDAY_STICKERS and #CONFIG.HOLIDAY_STICKERS > 0 then
+    printSection("HOLIDAY STICKERS — BATCH 1")
+    stickerRemote = getRemote("BuyHolidaySticker")
+    if not stickerRemote then
+        warn("[✗] Remote BuyHolidaySticker tidak ditemukan.")
+    else
+        local sentBatch1 = 0
+        for _, s in ipairs(CONFIG.HOLIDAY_STICKERS) do
+            if not s.enabled then
+                totalSkip += 1
+                print("[~] Skip Sticker (disabled): " .. s.name)
+            elseif sentBatch1 < CONFIG.STICKER_SPLIT_LIMIT then
+                local okBudget, reason = canAffordItem(s.ornament, 0)
+                if not okBudget then
+                    totalSkip += 1
+                    print(string.format("[~] Skip Sticker: %s | %s", s.name, reason))
+                else
+                    if not stickerStartClock then
+                        stickerStartClock = os.clock()
+                    end
+                    invoke(stickerRemote, { s.name }, "Sticker: " .. s.name, CONFIG.COSMETIC_DELAY)
+                    sentBatch1 += 1
+                end
+            else
+                table.insert(stickerBatch2, s)
+            end
         end
     end
-else
-    print("[~] Kategori HOLIDAY_STICKERS dinonaktifkan (Skip).")
 end
 
--- [5] Backgrounds
-printSection("HOLIDAY BACKGROUNDS")
-if aktif.HOLIDAY_BACKGROUNDS then
-    local bgRemote = getRemote("SharedUtils", "Network", "RemoteFunction")
-    for _, item in ipairs(CONFIG.HOLIDAY_BACKGROUNDS) do
-        local name, enabled = parseItem(item)
-        if enabled then
-            invoke(bgRemote, {"BuyHolidayBackground", name}, "Background: " .. name)
-        else
-            print("[~] Skip Background: " .. name)
+-- ============================================================
+--  [4] HOLIDAY BACKGROUNDS & BACKDROPS (RemoteFunction)
+-- ============================================================
+if allowCosmetics and aktif.HOLIDAY_BACKGROUNDS and #CONFIG.HOLIDAY_BACKGROUNDS > 0 then
+    printSection("HOLIDAY BACKGROUNDS & BACKDROPS")
+    local netRemote = getRemote("SharedUtils", "Network", "RemoteFunction")
+    if not netRemote then
+        warn("[✗] Remote SharedUtils.Network.RemoteFunction tidak ditemukan.")
+    else
+        for _, bg in ipairs(CONFIG.HOLIDAY_BACKGROUNDS) do
+            if not bg.enabled then
+                totalSkip += 1
+                print("[~] Skip Background (disabled): " .. bg.name)
+            else
+                local okBudget, reason = canAffordItem(bg.ornament, 0)
+                if not okBudget then
+                    totalSkip += 1
+                    print(string.format("[~] Skip %s: %s | %s", bg.action, bg.name, reason))
+                else
+                    invoke(netRemote, { bg.action, bg.name },
+                        string.format("%s: %s", bg.action, bg.name), CONFIG.COSMETIC_DELAY)
+                end
+            end
         end
     end
-else
-    print("[~] Kategori HOLIDAY_BACKGROUNDS dinonaktifkan (Skip).")
+end
+
+-- ============================================================
+--  [5] HOLIDAY SKINS REGULER (600 Ornament)
+-- ============================================================
+local skinRemote = nil
+if allowCosmetics and (aktif.HOLIDAY_SKINS_REGULAR or aktif.HOLIDAY_SKINS_PREMIUM) then
+    skinRemote = getRemote("BuyHolidaySkin")
+    if not skinRemote then
+        warn("[✗] Remote BuyHolidaySkin tidak ditemukan.")
+    end
+end
+
+if allowCosmetics and aktif.HOLIDAY_SKINS_REGULAR and skinRemote and #CONFIG.HOLIDAY_SKINS_REGULAR > 0 then
+    printSection("HOLIDAY SKINS — REGULER (600 ORNAMENT)")
+    for _, sk in ipairs(CONFIG.HOLIDAY_SKINS_REGULAR) do
+        if not sk.enabled then
+            totalSkip += 1
+            print("[~] Skip Skin (disabled): " .. sk.name)
+        else
+            local okBudget, reason = canAffordItem(sk.ornament, sk.ichor)
+            if not okBudget then
+                totalSkip += 1
+                print(string.format("[~] Skip Skin: %s | %s", sk.name, reason))
+            else
+                invoke(skinRemote, { sk.name }, "Skin (600): " .. sk.name, CONFIG.SKIN_DELAY)
+            end
+        end
+    end
+end
+
+-- ============================================================
+--  [6] HOLIDAY SKINS PREMIUM (1200 Ornament + 1200 Ichor)
+-- ============================================================
+if allowCosmetics and aktif.HOLIDAY_SKINS_PREMIUM and skinRemote and #CONFIG.HOLIDAY_SKINS_PREMIUM > 0 then
+    printSection("HOLIDAY SKINS — PREMIUM (1200 ORNAMENT + 1200 ICHOR)")
+    for _, sk in ipairs(CONFIG.HOLIDAY_SKINS_PREMIUM) do
+        if not sk.enabled then
+            totalSkip += 1
+            print("[~] Skip Skin Premium (disabled): " .. sk.name)
+        else
+            local okBudget, reason = canAffordItem(sk.ornament, sk.ichor)
+            if not okBudget then
+                totalSkip += 1
+                print(string.format("[~] Skip Skin Premium: %s | %s", sk.name, reason))
+            else
+                invoke(skinRemote, { sk.name }, "Skin (1200+1200): " .. sk.name, CONFIG.SKIN_DELAY)
+            end
+        end
+    end
+end
+
+-- ============================================================
+--  [3B] HOLIDAY STICKERS — BATCH 2 (#19 - #24 setelah reset window)
+-- ============================================================
+if allowCosmetics and stickerRemote and #stickerBatch2 > 0 then
+    printSection("HOLIDAY STICKERS — BATCH 2 (SISA)")
+    if stickerStartClock then
+        local elapsed   = os.clock() - stickerStartClock
+        local remaining = CONFIG.STICKER_WINDOW_RESET - elapsed
+        if remaining > 0 then
+            print(string.format("[~] Menunggu %.1f detik untuk reset kuota Sticker server...", remaining))
+            task.wait(remaining)
+        end
+    end
+
+    for _, s in ipairs(stickerBatch2) do
+        local okBudget, reason = canAffordItem(s.ornament, 0)
+        if not okBudget then
+            totalSkip += 1
+            print(string.format("[~] Skip Sticker: %s | %s", s.name, reason))
+        else
+            invoke(stickerRemote, { s.name }, "Sticker: " .. s.name, CONFIG.COSMETIC_DELAY)
+        end
+    end
 end
 
 -- SUMMARY
-print(string.rep("=", 50))
-print(string.format(" SELESAI — Berhasil: %d | Gagal: %d", totalSuccess, totalFail))
+local finalOrnament = getCurrencyAmount("HolidayFrame")
+local finalIchor    = getCurrencyAmount("IchorFrame")
+print(string.rep("=", 52))
+print(string.format(" SELESAI — Kebeli: %d | Ditolak/Owned: %d | Error: %d | Skip: %d",
+    totalSuccess, totalRejected, totalFail, totalSkip))
+print(string.format(" Saldo Akhir | Ornament: %s | Ichor: %s",
+    tostring(finalOrnament or "N/A"), tostring(finalIchor or "N/A")))
 print(" That's what the hell is going on boss man. ✓")
-print(string.rep("=", 50))
+print(string.rep("=", 52))
