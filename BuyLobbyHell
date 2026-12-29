@@ -10,7 +10,7 @@ local CONFIG = {
     COSMETIC_DELAY        = 0.65, -- Jeda aman antar Sticker & Background/Backdrop (>0.5s debounce)
     SKIN_DELAY            = 0.25, -- Jeda cepat khusus Skin
     STICKER_SPLIT_LIMIT   = 18,   -- Maks sticker di Batch 1 (di bawah batas 20 call/menit)
-    STICKER_WINDOW_RESET  = 36,   -- Total detik sejak sticker #1 sebelum lanjut Batch 2 (#19-#24)
+    STICKER_WINDOW_RESET  = 62,   -- Total detik sejak sticker #1 sebelum lanjut Batch 2 (#19-#24)
     CURRENCY_SYNC_TIMEOUT = 1.5,  -- Maks tunggu sinkronisasi teks Ornament dari 0 saat baru join Lobby
 
     -- ── [ CEK PLACE LOBBY ] ───────────────────────────────
