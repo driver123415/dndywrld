@@ -1,5 +1,5 @@
 -- ============================================================
---      AXIOM AUTO BUY CONFIG - CHRISTMAS EVENT (FULL v3)
+--      AXIOM AUTO BUY CONFIG - CHRISTMAS EVENT (FULL v4)
 --      Edit config di bawah aja. Jangan otak-atik bawah CONFIG END.
 -- ============================================================
 
@@ -7,10 +7,10 @@ local CONFIG = {
 
     START_DELAY           = 0,    -- 0 = langsung eksekusi biar tidak keduluan script Lobby
     TOON_DELAY            = 0.1,  -- Jeda cepat khusus beli Toon
-    COSMETIC_DELAY        = 0.75, -- Jeda aman antar Sticker & Background/Backdrop
-    STICKER_BATCH_SIZE    = 8,    -- Istirahat tiap X kali invoke Sticker (anti rate-limit 20 call)
-    STICKER_BATCH_PAUSE   = 3.0,  -- Durasi istirahat antar batch Sticker (detik)
-    SKIN_DELAY            = 0.25, -- Jeda cepat khusus Skin (aman tanpa rate-limit ketat)
+    COSMETIC_DELAY        = 0.65, -- Jeda aman antar Sticker & Background/Backdrop (>0.5s debounce)
+    SKIN_DELAY            = 0.25, -- Jeda cepat khusus Skin
+    STICKER_SPLIT_LIMIT   = 18,   -- Maks sticker di Batch 1 (di bawah batas 20 call/menit)
+    STICKER_WINDOW_RESET  = 62,   -- Total detik sejak sticker #1 sebelum lanjut Batch 2 (#19-#24)
     CURRENCY_SYNC_TIMEOUT = 1.5,  -- Maks tunggu sinkronisasi teks Ornament dari 0 saat baru join Lobby
 
     -- ── [ CEK PLACE LOBBY ] ───────────────────────────────
@@ -22,7 +22,7 @@ local CONFIG = {
     FITUR_AKTIF = {
         HOLIDAY_TOWERS        = true,  -- [1] Beli Toon Christmas (BuyHolidayTower)
         NORMAL_TOWERS         = false, -- [2] Beli Toon Biasa (BuyTower)
-        HOLIDAY_STICKERS      = true,  -- [3] Beli Sticker Christmas (BuyHolidaySticker)
+        HOLIDAY_STICKERS      = true,  -- [3] Beli Sticker Christmas (Split 1-18 & 19-24)
         HOLIDAY_BACKGROUNDS   = true,  -- [4] Beli Pattern / Scene / Backdrop (RemoteFunction)
         HOLIDAY_SKINS_REGULAR = true,  -- [5] Beli Skin Reguler (600 Ornament)
         HOLIDAY_SKINS_PREMIUM = true,  -- [6] Beli Skin Mahal (1200 Ornament + 1200 Ichor)
@@ -34,7 +34,7 @@ local CONFIG = {
     WAIT_ALL_CURRENCY           = true,  -- true: tunggu Ichor Bobette (2500) cukup juga biar beli sekalian
     SKIP_OWNED_TOONS            = true,  -- Skip toon yang sudah dimiliki
     WAIT_TOONS_BEFORE_COSMETICS = true,  -- true: tahan beli kosmetik kalau Toon Christmas belum lengkap/belum lolos syarat
-    CHECK_CURRENCY_PER_ITEM     = true,  -- true: cek saldo live UI sebelum invoke tiap kosmetik agar tidak spam gagal
+    CHECK_CURRENCY_PER_ITEM     = true,  -- true: cek saldo live UI sebelum invoke tiap kosmetik
 
     -- ── [ SYARAT RESEARCH TWISTED CHRISTMAS ] ─────────────
     CHECK_RESEARCH = true,
@@ -506,18 +506,19 @@ local totalFail     = 0
 local totalSkip     = 0
 
 local function invoke(remote, args, label, waitTime)
-    local ok, res = pcall(function()
+    local ok, res, extra = pcall(function()
         return remote:InvokeServer(table.unpack(args))
     end)
+    local extraStr = extra ~= nil and (" | " .. tostring(extra)) or ""
     if not ok then
         totalFail += 1
         warn(string.format("[✗] ERROR: %s | %s", label, tostring(res)))
     elseif res == false then
         totalRejected += 1
-        print(string.format("[~] %s -> false (sudah dimiliki / ditolak)", label))
+        print(string.format("[~] %s -> false%s (owned/ditolak)", label, extraStr))
     else
         totalSuccess += 1
-        print(string.format("[✓] %s%s", label, res ~= nil and (" -> " .. tostring(res)) or ""))
+        print(string.format("[✓] %s%s%s", label, res ~= nil and (" -> " .. tostring(res)) or "", extraStr))
     end
     task.wait(waitTime or CONFIG.COSMETIC_DELAY)
     return ok and (res ~= false)
@@ -544,7 +545,7 @@ end
 --  START
 -- ═══════════════════════════════════════
 print(string.rep("=", 52))
-print(" AXIOM AUTO BUY — CHRISTMAS EVENT (FULL v3)")
+print(" AXIOM AUTO BUY — CHRISTMAS EVENT (FULL v4)")
 print(string.rep("=", 52))
 
 if CONFIG.START_DELAY > 0 then
@@ -686,43 +687,44 @@ if CONFIG.WAIT_TOONS_BEFORE_COSMETICS and aktif.HOLIDAY_TOWERS and not holidayTo
 end
 
 -- ============================================================
---  [3] HOLIDAY STICKERS (BuyHolidaySticker — anti rate-limit batch)
+--  [3A] HOLIDAY STICKERS — BATCH 1 (#1 - #18)
 -- ============================================================
+local stickerRemote      = nil
+local stickerBatch2      = {}
+local stickerStartClock  = nil
+
 if allowCosmetics and aktif.HOLIDAY_STICKERS and #CONFIG.HOLIDAY_STICKERS > 0 then
-    printSection("HOLIDAY STICKERS")
-    local stickerRemote = getRemote("BuyHolidaySticker")
+    printSection("HOLIDAY STICKERS — BATCH 1")
+    stickerRemote = getRemote("BuyHolidaySticker")
     if not stickerRemote then
         warn("[✗] Remote BuyHolidaySticker tidak ditemukan.")
     else
-        local stickerInvokes = 0
-        local totalStickers  = #CONFIG.HOLIDAY_STICKERS
-        for i, s in ipairs(CONFIG.HOLIDAY_STICKERS) do
+        local sentBatch1 = 0
+        for _, s in ipairs(CONFIG.HOLIDAY_STICKERS) do
             if not s.enabled then
                 totalSkip += 1
                 print("[~] Skip Sticker (disabled): " .. s.name)
-            else
+            elseif sentBatch1 < CONFIG.STICKER_SPLIT_LIMIT then
                 local okBudget, reason = canAffordItem(s.ornament, 0)
                 if not okBudget then
                     totalSkip += 1
                     print(string.format("[~] Skip Sticker: %s | %s", s.name, reason))
                 else
-                    invoke(stickerRemote, { s.name }, "Sticker: " .. s.name, CONFIG.COSMETIC_DELAY)
-                    stickerInvokes += 1
-                    if CONFIG.STICKER_BATCH_SIZE > 0
-                       and stickerInvokes % CONFIG.STICKER_BATCH_SIZE == 0
-                       and i < totalStickers then
-                        print(string.format("[~] Jeda batch sticker (%.1fs) biar tidak kena rate-limit...",
-                            CONFIG.STICKER_BATCH_PAUSE))
-                        task.wait(CONFIG.STICKER_BATCH_PAUSE)
+                    if not stickerStartClock then
+                        stickerStartClock = os.clock()
                     end
+                    invoke(stickerRemote, { s.name }, "Sticker: " .. s.name, CONFIG.COSMETIC_DELAY)
+                    sentBatch1 += 1
                 end
+            else
+                table.insert(stickerBatch2, s)
             end
         end
     end
 end
 
 -- ============================================================
---  [4] HOLIDAY BACKGROUNDS & BACKDROPS (RemoteFunction — delay 0.75s)
+--  [4] HOLIDAY BACKGROUNDS & BACKDROPS (RemoteFunction)
 -- ============================================================
 if allowCosmetics and aktif.HOLIDAY_BACKGROUNDS and #CONFIG.HOLIDAY_BACKGROUNDS > 0 then
     printSection("HOLIDAY BACKGROUNDS & BACKDROPS")
@@ -749,7 +751,7 @@ if allowCosmetics and aktif.HOLIDAY_BACKGROUNDS and #CONFIG.HOLIDAY_BACKGROUNDS 
 end
 
 -- ============================================================
---  [5] HOLIDAY SKINS REGULER (600 Ornament — delay 0.25s)
+--  [5] HOLIDAY SKINS REGULER (600 Ornament)
 -- ============================================================
 local skinRemote = nil
 if allowCosmetics and (aktif.HOLIDAY_SKINS_REGULAR or aktif.HOLIDAY_SKINS_PREMIUM) then
@@ -778,7 +780,7 @@ if allowCosmetics and aktif.HOLIDAY_SKINS_REGULAR and skinRemote and #CONFIG.HOL
 end
 
 -- ============================================================
---  [6] HOLIDAY SKINS PREMIUM (1200 Ornament + 1200 Ichor — delay 0.25s)
+--  [6] HOLIDAY SKINS PREMIUM (1200 Ornament + 1200 Ichor)
 -- ============================================================
 if allowCosmetics and aktif.HOLIDAY_SKINS_PREMIUM and skinRemote and #CONFIG.HOLIDAY_SKINS_PREMIUM > 0 then
     printSection("HOLIDAY SKINS — PREMIUM (1200 ORNAMENT + 1200 ICHOR)")
@@ -794,6 +796,31 @@ if allowCosmetics and aktif.HOLIDAY_SKINS_PREMIUM and skinRemote and #CONFIG.HOL
             else
                 invoke(skinRemote, { sk.name }, "Skin (1200+1200): " .. sk.name, CONFIG.SKIN_DELAY)
             end
+        end
+    end
+end
+
+-- ============================================================
+--  [3B] HOLIDAY STICKERS — BATCH 2 (#19 - #24 setelah reset window)
+-- ============================================================
+if allowCosmetics and stickerRemote and #stickerBatch2 > 0 then
+    printSection("HOLIDAY STICKERS — BATCH 2 (SISA)")
+    if stickerStartClock then
+        local elapsed   = os.clock() - stickerStartClock
+        local remaining = CONFIG.STICKER_WINDOW_RESET - elapsed
+        if remaining > 0 then
+            print(string.format("[~] Menunggu %.1f detik untuk reset kuota Sticker server...", remaining))
+            task.wait(remaining)
+        end
+    end
+
+    for _, s in ipairs(stickerBatch2) do
+        local okBudget, reason = canAffordItem(s.ornament, 0)
+        if not okBudget then
+            totalSkip += 1
+            print(string.format("[~] Skip Sticker: %s | %s", s.name, reason))
+        else
+            invoke(stickerRemote, { s.name }, "Sticker: " .. s.name, CONFIG.COSMETIC_DELAY)
         end
     end
 end
