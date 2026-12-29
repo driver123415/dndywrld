@@ -1,5 +1,5 @@
 -- ============================================================
---      AXIOM AUTO BUY CONFIG - CHRISTMAS EVENT (FULL v2)
+--      AXIOM AUTO BUY CONFIG - CHRISTMAS EVENT (FULL v3)
 --      Edit config di bawah aja. Jangan otak-atik bawah CONFIG END.
 -- ============================================================
 
@@ -7,8 +7,10 @@ local CONFIG = {
 
     START_DELAY           = 0,    -- 0 = langsung eksekusi biar tidak keduluan script Lobby
     TOON_DELAY            = 0.1,  -- Jeda cepat khusus beli Toon
-    COSMETIC_DELAY        = 0.6,  -- Jeda aman Sticker & Background/Backdrop (anti cooldown server 0.5s)
-    SKIN_DELAY            = 0.25, -- Jeda cepat khusus Skin (terbukti lolos tanpa cooldown 0.5s)
+    COSMETIC_DELAY        = 0.75, -- Jeda aman antar Sticker & Background/Backdrop
+    STICKER_BATCH_SIZE    = 8,    -- Istirahat tiap X kali invoke Sticker (anti rate-limit 20 call)
+    STICKER_BATCH_PAUSE   = 3.0,  -- Durasi istirahat antar batch Sticker (detik)
+    SKIN_DELAY            = 0.25, -- Jeda cepat khusus Skin (aman tanpa rate-limit ketat)
     CURRENCY_SYNC_TIMEOUT = 1.5,  -- Maks tunggu sinkronisasi teks Ornament dari 0 saat baru join Lobby
 
     -- ── [ CEK PLACE LOBBY ] ───────────────────────────────
@@ -542,7 +544,7 @@ end
 --  START
 -- ═══════════════════════════════════════
 print(string.rep("=", 52))
-print(" AXIOM AUTO BUY — CHRISTMAS EVENT (FULL v2)")
+print(" AXIOM AUTO BUY — CHRISTMAS EVENT (FULL v3)")
 print(string.rep("=", 52))
 
 if CONFIG.START_DELAY > 0 then
@@ -684,7 +686,7 @@ if CONFIG.WAIT_TOONS_BEFORE_COSMETICS and aktif.HOLIDAY_TOWERS and not holidayTo
 end
 
 -- ============================================================
---  [3] HOLIDAY STICKERS (BuyHolidaySticker — delay 0.6s)
+--  [3] HOLIDAY STICKERS (BuyHolidaySticker — anti rate-limit batch)
 -- ============================================================
 if allowCosmetics and aktif.HOLIDAY_STICKERS and #CONFIG.HOLIDAY_STICKERS > 0 then
     printSection("HOLIDAY STICKERS")
@@ -692,7 +694,9 @@ if allowCosmetics and aktif.HOLIDAY_STICKERS and #CONFIG.HOLIDAY_STICKERS > 0 th
     if not stickerRemote then
         warn("[✗] Remote BuyHolidaySticker tidak ditemukan.")
     else
-        for _, s in ipairs(CONFIG.HOLIDAY_STICKERS) do
+        local stickerInvokes = 0
+        local totalStickers  = #CONFIG.HOLIDAY_STICKERS
+        for i, s in ipairs(CONFIG.HOLIDAY_STICKERS) do
             if not s.enabled then
                 totalSkip += 1
                 print("[~] Skip Sticker (disabled): " .. s.name)
@@ -703,6 +707,14 @@ if allowCosmetics and aktif.HOLIDAY_STICKERS and #CONFIG.HOLIDAY_STICKERS > 0 th
                     print(string.format("[~] Skip Sticker: %s | %s", s.name, reason))
                 else
                     invoke(stickerRemote, { s.name }, "Sticker: " .. s.name, CONFIG.COSMETIC_DELAY)
+                    stickerInvokes += 1
+                    if CONFIG.STICKER_BATCH_SIZE > 0
+                       and stickerInvokes % CONFIG.STICKER_BATCH_SIZE == 0
+                       and i < totalStickers then
+                        print(string.format("[~] Jeda batch sticker (%.1fs) biar tidak kena rate-limit...",
+                            CONFIG.STICKER_BATCH_PAUSE))
+                        task.wait(CONFIG.STICKER_BATCH_PAUSE)
+                    end
                 end
             end
         end
@@ -710,7 +722,7 @@ if allowCosmetics and aktif.HOLIDAY_STICKERS and #CONFIG.HOLIDAY_STICKERS > 0 th
 end
 
 -- ============================================================
---  [4] HOLIDAY BACKGROUNDS & BACKDROPS (RemoteFunction — delay 0.6s)
+--  [4] HOLIDAY BACKGROUNDS & BACKDROPS (RemoteFunction — delay 0.75s)
 -- ============================================================
 if allowCosmetics and aktif.HOLIDAY_BACKGROUNDS and #CONFIG.HOLIDAY_BACKGROUNDS > 0 then
     printSection("HOLIDAY BACKGROUNDS & BACKDROPS")
