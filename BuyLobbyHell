@@ -1,5 +1,5 @@
 -- ============================================================
---      AXIOM AUTO BUY CONFIG - CHRISTMAS EVENT (FULL v4)
+--      AXIOM AUTO BUY CONFIG - CHRISTMAS EVENT (FULL v5)
 --      Edit config di bawah aja. Jangan otak-atik bawah CONFIG END.
 -- ============================================================
 
@@ -9,8 +9,11 @@ local CONFIG = {
     TOON_DELAY            = 0.1,  -- Jeda cepat khusus beli Toon
     COSMETIC_DELAY        = 0.65, -- Jeda aman antar Sticker & Background/Backdrop (>0.5s debounce)
     SKIN_DELAY            = 0.25, -- Jeda cepat khusus Skin
-    STICKER_SPLIT_LIMIT   = 18,   -- Maks sticker di Batch 1 (di bawah batas 20 call/menit)
-    STICKER_WINDOW_RESET  = 62,   -- Total detik sejak sticker #1 sebelum lanjut Batch 2 (#19-#24)
+    STICKER_SPLIT_LIMIT   = 18,   -- Maks sticker di Batch 1 (sisa #19-#24 jalan setelah BG & Skin)
+    STICKER_WINDOW_RESET  = 0,    -- 0 = tidak perlu tunggu buta (otomatis baca "Try again in Xs" dari server)
+    AUTO_RETRY_RATELIMIT  = true, -- true: otomatis tunggu sesuai detik dari server lalu retry item yang kena limit
+    RATELIMIT_BUFFER      = 2,    -- Tambahan jeda aman (detik) di atas angka "Try again in Xs"
+    RATELIMIT_MAX_RETRY   = 3,    -- Maks percobaan ulang per item jika kena rate-limit
     CURRENCY_SYNC_TIMEOUT = 1.5,  -- Maks tunggu sinkronisasi teks Ornament dari 0 saat baru join Lobby
 
     -- ── [ CEK PLACE LOBBY ] ───────────────────────────────
@@ -22,7 +25,7 @@ local CONFIG = {
     FITUR_AKTIF = {
         HOLIDAY_TOWERS        = true,  -- [1] Beli Toon Christmas (BuyHolidayTower)
         NORMAL_TOWERS         = false, -- [2] Beli Toon Biasa (BuyTower)
-        HOLIDAY_STICKERS      = true,  -- [3] Beli Sticker Christmas (Split 1-18 & 19-24)
+        HOLIDAY_STICKERS      = true,  -- [3] Beli Sticker Christmas (Split 1-18 & 19-24 + Auto Retry)
         HOLIDAY_BACKGROUNDS   = true,  -- [4] Beli Pattern / Scene / Backdrop (RemoteFunction)
         HOLIDAY_SKINS_REGULAR = true,  -- [5] Beli Skin Reguler (600 Ornament)
         HOLIDAY_SKINS_PREMIUM = true,  -- [6] Beli Skin Mahal (1200 Ornament + 1200 Ichor)
@@ -505,23 +508,55 @@ local totalRejected = 0
 local totalFail     = 0
 local totalSkip     = 0
 
+-- Invoke dengan deteksi otomatis "Try again in Xs" dari server
 local function invoke(remote, args, label, waitTime)
-    local ok, res, extra = pcall(function()
-        return remote:InvokeServer(table.unpack(args))
-    end)
-    local extraStr = extra ~= nil and (" | " .. tostring(extra)) or ""
-    if not ok then
-        totalFail += 1
-        warn(string.format("[✗] ERROR: %s | %s", label, tostring(res)))
-    elseif res == false then
-        totalRejected += 1
-        print(string.format("[~] %s -> false%s (owned/ditolak)", label, extraStr))
-    else
-        totalSuccess += 1
-        print(string.format("[✓] %s%s%s", label, res ~= nil and (" -> " .. tostring(res)) or "", extraStr))
+    local maxRetry = CONFIG.RATELIMIT_MAX_RETRY or 3
+    local attempt  = 0
+
+    while true do
+        attempt += 1
+        local ok, res, extra = pcall(function()
+            return remote:InvokeServer(table.unpack(args))
+        end)
+        local extraStr = extra ~= nil and tostring(extra) or ""
+
+        if not ok then
+            totalFail += 1
+            warn(string.format("[✗] ERROR: %s | %s", label, tostring(res)))
+            task.wait(waitTime or CONFIG.COSMETIC_DELAY)
+            return false
+        end
+
+        local shouldRetry = false
+        if res == false and CONFIG.AUTO_RETRY_RATELIMIT and extraStr ~= "" and attempt <= maxRetry then
+            local lowerExtra = string.lower(extraStr)
+            if string.find(lowerExtra, "try again", 1, true) then
+                local waitSec = tonumber(string.match(extraStr, "(%d+%.?%d*)"))
+                if waitSec then
+                    local sleepTime = math.ceil(waitSec) + (CONFIG.RATELIMIT_BUFFER or 2)
+                    print(string.format("[⏳] %s -> %s | Tunggu %ds lalu retry (%d/%d)...",
+                        label, extraStr, sleepTime, attempt, maxRetry))
+                    task.wait(sleepTime)
+                    shouldRetry = true
+                end
+            end
+        end
+
+        if not shouldRetry then
+            local suffix = extraStr ~= "" and (" | " .. extraStr) or ""
+            if res == false then
+                totalRejected += 1
+                print(string.format("[~] %s -> false%s (owned/ditolak)", label, suffix))
+                task.wait(waitTime or CONFIG.COSMETIC_DELAY)
+                return false
+            else
+                totalSuccess += 1
+                print(string.format("[✓] %s%s%s", label, res ~= nil and (" -> " .. tostring(res)) or "", suffix))
+                task.wait(waitTime or CONFIG.COSMETIC_DELAY)
+                return true
+            end
+        end
     end
-    task.wait(waitTime or CONFIG.COSMETIC_DELAY)
-    return ok and (res ~= false)
 end
 
 local function canAffordItem(ornamentCost, ichorCost)
@@ -545,7 +580,7 @@ end
 --  START
 -- ═══════════════════════════════════════
 print(string.rep("=", 52))
-print(" AXIOM AUTO BUY — CHRISTMAS EVENT (FULL v4)")
+print(" AXIOM AUTO BUY — CHRISTMAS EVENT (FULL v5)")
 print(string.rep("=", 52))
 
 if CONFIG.START_DELAY > 0 then
@@ -689,9 +724,9 @@ end
 -- ============================================================
 --  [3A] HOLIDAY STICKERS — BATCH 1 (#1 - #18)
 -- ============================================================
-local stickerRemote      = nil
-local stickerBatch2      = {}
-local stickerStartClock  = nil
+local stickerRemote     = nil
+local stickerBatch2     = {}
+local stickerStartClock = nil
 
 if allowCosmetics and aktif.HOLIDAY_STICKERS and #CONFIG.HOLIDAY_STICKERS > 0 then
     printSection("HOLIDAY STICKERS — BATCH 1")
@@ -801,11 +836,11 @@ if allowCosmetics and aktif.HOLIDAY_SKINS_PREMIUM and skinRemote and #CONFIG.HOL
 end
 
 -- ============================================================
---  [3B] HOLIDAY STICKERS — BATCH 2 (#19 - #24 setelah reset window)
+--  [3B] HOLIDAY STICKERS — BATCH 2 (#19 - #24 + AUTO RETRY)
 -- ============================================================
 if allowCosmetics and stickerRemote and #stickerBatch2 > 0 then
     printSection("HOLIDAY STICKERS — BATCH 2 (SISA)")
-    if stickerStartClock then
+    if CONFIG.STICKER_WINDOW_RESET > 0 and stickerStartClock then
         local elapsed   = os.clock() - stickerStartClock
         local remaining = CONFIG.STICKER_WINDOW_RESET - elapsed
         if remaining > 0 then
