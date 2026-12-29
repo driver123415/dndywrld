@@ -1,13 +1,14 @@
 -- ============================================================
---      AXIOM AUTO BUY CONFIG - CHRISTMAS EVENT (FULL)
+--      AXIOM AUTO BUY CONFIG - CHRISTMAS EVENT (FULL v2)
 --      Edit config di bawah aja. Jangan otak-atik bawah CONFIG END.
 -- ============================================================
 
 local CONFIG = {
 
     START_DELAY           = 0,    -- 0 = langsung eksekusi biar tidak keduluan script Lobby
-    TOON_DELAY            = 0.1,  -- Jeda cepat khusus beli Toon (4 toon ~0.4 detik)
-    COSMETIC_DELAY        = 0.25, -- Jeda antar beli Sticker / Background / Skin
+    TOON_DELAY            = 0.1,  -- Jeda cepat khusus beli Toon
+    COSMETIC_DELAY        = 0.6,  -- Jeda aman Sticker & Background/Backdrop (anti cooldown server 0.5s)
+    SKIN_DELAY            = 0.25, -- Jeda cepat khusus Skin (terbukti lolos tanpa cooldown 0.5s)
     CURRENCY_SYNC_TIMEOUT = 1.5,  -- Maks tunggu sinkronisasi teks Ornament dari 0 saat baru join Lobby
 
     -- ── [ CEK PLACE LOBBY ] ───────────────────────────────
@@ -34,7 +35,6 @@ local CONFIG = {
     CHECK_CURRENCY_PER_ITEM     = true,  -- true: cek saldo live UI sebelum invoke tiap kosmetik agar tidak spam gagal
 
     -- ── [ SYARAT RESEARCH TWISTED CHRISTMAS ] ─────────────
-    -- Cek langsung dari Twistedpedia sebelum eksekusi beli Toon Christmas
     CHECK_RESEARCH = true,
     REQUIRED_RESEARCH = {
         { monster = "BobetteMonster", min_pct = 100, enabled = true },
@@ -44,7 +44,6 @@ local CONFIG = {
     },
 
     -- ── [1] Holiday Towers (BuyHolidayTower) ─────────────
-    -- Bobette ditaruh #1 agar Ichor 2500 aman terserap sebelum belanja item lain
     HOLIDAY_TOWERS = {
         { name = "Bobette", enabled = true, ornament = 3000, ichor = 2500 },
         { name = "Coal",    enabled = true, ornament = 1500, ichor = 0    },
@@ -55,7 +54,6 @@ local CONFIG = {
     -- ── [2] Normal Towers (BuyTower) ─────────────────────
     TOWERS = {
         { name = "Shrimpo", enabled = true },
-        -- Contoh: { name = "Boxten", enabled = true },
     },
 
     -- ── [3] Holiday Stickers (BuyHolidaySticker) ─────────
@@ -166,7 +164,6 @@ local CONFIG = {
 --                       CONFIG END
 -- ============================================================
 
--- Cek Lobby (langsung matikan jika di dalam In-Game)
 if CONFIG.LOBBY_ONLY then
     if game.PlaceId == CONFIG.INGAME_PLACE_ID or game.PlaceId ~= CONFIG.LOBBY_PLACE_ID then
         warn(string.format("[~] Script dimatikan: bukan di Lobby (PlaceId: %s).", tostring(game.PlaceId)))
@@ -213,9 +210,6 @@ local function extractNumber(text)
     return 0
 end
 
--- Path terverifikasi:
--- MainGui.Info.HolidayFrame.TextLabel (Holiday Currency / Ornament)
--- MainGui.Info.IchorFrame.TextLabel   (Ichor)
 local function getCurrencyAmount(frameName)
     local info  = MainGui:FindFirstChild("Info") or MainGui:WaitForChild("Info", 5)
     local frame = info and (info:FindFirstChild(frameName) or info:WaitForChild(frameName, 5))
@@ -279,7 +273,6 @@ local function closeTwistedpedia()
     end
 end
 
--- Cek kepemilikan Toon di UI Lobby (anti lazy-init)
 local function getToonContainer()
     local oldFrame  = MainGui:FindFirstChild("CharacterFrame")
     local oldScroll = oldFrame and oldFrame:FindFirstChild("ScrollingFrame")
@@ -323,7 +316,6 @@ local function isToonOwned(toonName)
     end
 end
 
--- Fast Scan Twistedpedia khusus monster Christmas (Early Exit)
 local function checkChristmasResearch()
     local activeTargets = {}
     local targetLookup  = {}
@@ -506,23 +498,27 @@ local function printSection(title)
     print(string.format("\n%s\n[ %s ]\n%s", string.rep("-", 48), title, string.rep("-", 48)))
 end
 
-local totalSuccess = 0
-local totalFail    = 0
-local totalSkip    = 0
+local totalSuccess  = 0
+local totalRejected = 0
+local totalFail     = 0
+local totalSkip     = 0
 
 local function invoke(remote, args, label, waitTime)
     local ok, res = pcall(function()
         return remote:InvokeServer(table.unpack(args))
     end)
-    if ok then
+    if not ok then
+        totalFail += 1
+        warn(string.format("[✗] ERROR: %s | %s", label, tostring(res)))
+    elseif res == false then
+        totalRejected += 1
+        print(string.format("[~] %s -> false (sudah dimiliki / ditolak)", label))
+    else
         totalSuccess += 1
         print(string.format("[✓] %s%s", label, res ~= nil and (" -> " .. tostring(res)) or ""))
-    else
-        totalFail += 1
-        warn(string.format("[✗] GAGAL: %s | %s", label, tostring(res)))
     end
     task.wait(waitTime or CONFIG.COSMETIC_DELAY)
-    return ok
+    return ok and (res ~= false)
 end
 
 local function canAffordItem(ornamentCost, ichorCost)
@@ -546,7 +542,7 @@ end
 --  START
 -- ═══════════════════════════════════════
 print(string.rep("=", 52))
-print(" AXIOM AUTO BUY — CHRISTMAS EVENT (FULL)")
+print(" AXIOM AUTO BUY — CHRISTMAS EVENT (FULL v2)")
 print(string.rep("=", 52))
 
 if CONFIG.START_DELAY > 0 then
@@ -565,10 +561,10 @@ print(string.format(" Saldo Awal | Ornament: %s | Ichor: %s",
 -- ============================================================
 --  [1] CHRISTMAS TOWERS (CEK CURRENCY -> RESEARCH -> BELI FAST)
 -- ============================================================
-local pendingHoliday     = {}
-local neededOrnament     = 0
-local neededIchor        = 0
-local holidayToonsReady  = true -- true jika semua sudah dimiliki / selesai dibeli
+local pendingHoliday    = {}
+local neededOrnament    = 0
+local neededIchor       = 0
+local holidayToonsReady = true
 
 if aktif.HOLIDAY_TOWERS then
     for _, item in ipairs(CONFIG.HOLIDAY_TOWERS) do
@@ -688,7 +684,7 @@ if CONFIG.WAIT_TOONS_BEFORE_COSMETICS and aktif.HOLIDAY_TOWERS and not holidayTo
 end
 
 -- ============================================================
---  [3] HOLIDAY STICKERS (BuyHolidaySticker)
+--  [3] HOLIDAY STICKERS (BuyHolidaySticker — delay 0.6s)
 -- ============================================================
 if allowCosmetics and aktif.HOLIDAY_STICKERS and #CONFIG.HOLIDAY_STICKERS > 0 then
     printSection("HOLIDAY STICKERS")
@@ -714,7 +710,7 @@ if allowCosmetics and aktif.HOLIDAY_STICKERS and #CONFIG.HOLIDAY_STICKERS > 0 th
 end
 
 -- ============================================================
---  [4] HOLIDAY BACKGROUNDS & BACKDROPS (RemoteFunction)
+--  [4] HOLIDAY BACKGROUNDS & BACKDROPS (RemoteFunction — delay 0.6s)
 -- ============================================================
 if allowCosmetics and aktif.HOLIDAY_BACKGROUNDS and #CONFIG.HOLIDAY_BACKGROUNDS > 0 then
     printSection("HOLIDAY BACKGROUNDS & BACKDROPS")
@@ -741,7 +737,7 @@ if allowCosmetics and aktif.HOLIDAY_BACKGROUNDS and #CONFIG.HOLIDAY_BACKGROUNDS 
 end
 
 -- ============================================================
---  [5] HOLIDAY SKINS REGULER (600 Ornament)
+--  [5] HOLIDAY SKINS REGULER (600 Ornament — delay 0.25s)
 -- ============================================================
 local skinRemote = nil
 if allowCosmetics and (aktif.HOLIDAY_SKINS_REGULAR or aktif.HOLIDAY_SKINS_PREMIUM) then
@@ -763,14 +759,14 @@ if allowCosmetics and aktif.HOLIDAY_SKINS_REGULAR and skinRemote and #CONFIG.HOL
                 totalSkip += 1
                 print(string.format("[~] Skip Skin: %s | %s", sk.name, reason))
             else
-                invoke(skinRemote, { sk.name }, "Skin (600): " .. sk.name, CONFIG.COSMETIC_DELAY)
+                invoke(skinRemote, { sk.name }, "Skin (600): " .. sk.name, CONFIG.SKIN_DELAY)
             end
         end
     end
 end
 
 -- ============================================================
---  [6] HOLIDAY SKINS PREMIUM (1200 Ornament + 1200 Ichor)
+--  [6] HOLIDAY SKINS PREMIUM (1200 Ornament + 1200 Ichor — delay 0.25s)
 -- ============================================================
 if allowCosmetics and aktif.HOLIDAY_SKINS_PREMIUM and skinRemote and #CONFIG.HOLIDAY_SKINS_PREMIUM > 0 then
     printSection("HOLIDAY SKINS — PREMIUM (1200 ORNAMENT + 1200 ICHOR)")
@@ -784,7 +780,7 @@ if allowCosmetics and aktif.HOLIDAY_SKINS_PREMIUM and skinRemote and #CONFIG.HOL
                 totalSkip += 1
                 print(string.format("[~] Skip Skin Premium: %s | %s", sk.name, reason))
             else
-                invoke(skinRemote, { sk.name }, "Skin (1200+1200): " .. sk.name, CONFIG.COSMETIC_DELAY)
+                invoke(skinRemote, { sk.name }, "Skin (1200+1200): " .. sk.name, CONFIG.SKIN_DELAY)
             end
         end
     end
@@ -794,7 +790,8 @@ end
 local finalOrnament = getCurrencyAmount("HolidayFrame")
 local finalIchor    = getCurrencyAmount("IchorFrame")
 print(string.rep("=", 52))
-print(string.format(" SELESAI — Berhasil: %d | Gagal: %d | Skip: %d", totalSuccess, totalFail, totalSkip))
+print(string.format(" SELESAI — Kebeli: %d | Ditolak/Owned: %d | Error: %d | Skip: %d",
+    totalSuccess, totalRejected, totalFail, totalSkip))
 print(string.format(" Saldo Akhir | Ornament: %s | Ichor: %s",
     tostring(finalOrnament or "N/A"), tostring(finalIchor or "N/A")))
 print(" That's what the hell is going on boss man. ✓")
