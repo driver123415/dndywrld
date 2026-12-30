@@ -30,7 +30,7 @@ local Config = {
     -- [PANIC TIME ABORT & KEMBALI KE REAL ELEVATOR]
     -- ==========================================================================
     ElevatorSafety = {
-        PanicAbortSeconds          = 10,   -- Wajib ABORT misi jika sisa waktu lift <= 10 detik (meski kapsul masih sisa!)
+        PanicAbortSeconds          = 10,    -- Wajib ABORT misi jika sisa waktu lift <= 10 detik (meski kapsul masih sisa!)
         ReturnToElevatorOnAbort    = true, -- true = langsung 1x teleport pulang ke tengah Real Elevator saat abort
         NeverLeaveElevatorOnPanic  = true, -- true = jika sudah di dalam lift saat Panic Time, dilarang keluar lagi
     },
@@ -82,6 +82,9 @@ local Config = {
         MandatoryList = {               -- TIER 0 (WAJIB 100%, tidak pernah masuk blacklist permanen)
             "ResearchCapsule",
             "Ornament"
+        },
+        MandatoryPromptKeywords = {     -- Cadangan: deteksi lewat teks ProximityPrompt (misal "5 Ornaments")
+            "ornament"
         },
         PriorityList = {                -- TIER 1 (Aktif jika OnlyMandatoryItems = false)
             "Tape",
@@ -793,13 +796,28 @@ local function matchesNameList(itemName, list)
 end
 
 local function isIgnored(itemName)        return matchesNameList(itemName, Config.Pickup.IgnoreList) end
-local function isMandatory(itemName)      return (not isIgnored(itemName)) and matchesNameList(itemName, Config.Pickup.MandatoryList) end
+local function isMandatory(itemName, itemObj)
+    if isIgnored(itemName) then return false end
+    if matchesNameList(itemName, Config.Pickup.MandatoryList) then return true end
+    if itemObj and Config.Pickup.MandatoryPromptKeywords then
+        local prox = itemObj:FindFirstChildWhichIsA("ProximityPrompt", true)
+        if prox then
+            local objTxt = string.lower(tostring(prox.ObjectText or ""))
+            for _, kw in ipairs(Config.Pickup.MandatoryPromptKeywords) do
+                if string.find(objTxt, string.lower(kw), 1, true) then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
 local function isPriority(itemName)       return matchesNameList(itemName, Config.Pickup.PriorityList) end
 local function isSecondPriority(itemName) return matchesNameList(itemName, Config.Pickup.SecondPriorityList) end
 
-local function getItemPriorityTier(itemName)
+local function getItemPriorityTier(itemName, itemObj)
     if not itemName or isIgnored(itemName) then return nil end
-    if isMandatory(itemName) then return 0 end
+    if isMandatory(itemName, itemObj) then return 0 end
     if Config.Pickup.OnlyMandatoryItems then return nil end
     if isPriority(itemName) then return 1 end
     if isSecondPriority(itemName) then return 2 end
@@ -813,7 +831,7 @@ local function getRemainingCapsulesCount()
     if not itemsFolder then return 0 end
     local count = 0
     for _, item in ipairs(itemsFolder:GetChildren()) do
-        if item:IsA("Model") and item.Parent and isMandatory(item.Name) then
+        if item:IsA("Model") and item.Parent and isMandatory(item.Name, item) then
             count = count + 1
         end
     end
@@ -2511,7 +2529,7 @@ local function applyItemESP()
                 hl.Parent           = item
             end
 
-            if isMandatory(item.Name) then
+            if isMandatory(item.Name, item) then
                 hl.FillColor = Color3.fromRGB(0, 255, 255)       -- Cyan terang = ResearchCapsule
             elseif isIgnored(item.Name) or item:GetAttribute("BlacklistLimbo") then
                 hl.FillColor = Color3.fromRGB(255, 40, 40)
@@ -2590,8 +2608,8 @@ task.spawn(function()
 
         updateSafeRadiusVisual((not sleeping) and trigOk and (not panicEnd) and isFloorInProgress())
 
-        -- Mati total jika script OFF, seluruh Capsule sudah 0 (floorSleepMap), atau sedang Auto-Hide
-        if not isPickupEnabled or abortMovement or (floorSleepMap == map) or isEmergencyHiding then
+        -- Mati total jika script OFF, sudah SLEEP (Mandatory habis ATAU Panic Abort), atau sedang Auto-Hide
+        if not isPickupEnabled or abortMovement or sleeping or isEmergencyHiding then
             continue
         end
         if not isFloorInProgress() or isVotingOrDoorsTransitionActive() then
@@ -2622,7 +2640,7 @@ task.spawn(function()
 
         for _, item in ipairs(itemsFolder:GetChildren()) do
             if item:IsA("Model") and item.Parent and not item:GetAttribute("BlacklistLimbo") then
-                local tier = getItemPriorityTier(item.Name)
+                local tier = getItemPriorityTier(item.Name, item)
                 if tier ~= nil then
                     if (not onlyCapsuleAuraNow) or (tier == 0) then
                         local prox, pPos = getItemPrompt(item)
@@ -2638,8 +2656,8 @@ end)
 
 -- Thread B: Main Smart Auto-Pickup Loop
 task.spawn(function()
-    local skipCounts            = {}
-    local cooldownUntil         = {}
+    local skipCounts            = setmetatable({}, { __mode = "k" })
+    local cooldownUntil         = setmetatable({}, { __mode = "k" })
     local itemFreefallFailCount = 0
     local wasWaitingExtract     = false
 
@@ -2656,7 +2674,7 @@ task.spawn(function()
 
         for _, item in ipairs(folder:GetChildren()) do
             if item:IsA("Model") and item.Parent and not item:GetAttribute("BlacklistLimbo") then
-                local tier = getItemPriorityTier(item.Name)
+                local tier = getItemPriorityTier(item.Name, item)
                 if tier ~= nil then
                     local ok, itemPos = pcall(function() return item:GetPivot().Position end)
                     if ok and itemPos then
@@ -2910,6 +2928,14 @@ task.spawn(function()
             continue
         end
 
+        if Config.Pickup.SleepWhenCapsulesDone and Config.Pickup.OnlyMandatoryItems and getRemainingCapsulesCount() == 0 then
+            floorSleepMap = map
+            releaseControlToPlayer()
+            clearSafeRadiusVisual()
+            setUIStatus("CAPSULE HABIS (SLEEP)")
+            continue
+        end
+
         if isThreatened() then
             performColliderHide("Ter-spot / Monster mendekat saat menuju " .. chosen.name .. "!")
             continue
@@ -2969,6 +2995,14 @@ task.spawn(function()
 
         if isPanicDeadlineReached() then
             executePanicAbortAndReturnToElevator()
+            continue
+        end
+
+        if Config.Pickup.SleepWhenCapsulesDone and Config.Pickup.OnlyMandatoryItems and getRemainingCapsulesCount() == 0 then
+            floorSleepMap = map
+            releaseControlToPlayer()
+            clearSafeRadiusVisual()
+            setUIStatus("CAPSULE HABIS (SLEEP)")
             continue
         end
 
@@ -3078,7 +3112,35 @@ local triggerPresets = {
     { Mode = "MachineCount", Min = 3 },
     { Mode = "PanicTime",    Min = 99 },
 }
-local presetIdx = 2 -- Default: MinMachinesCompleted = 1
+local presetIdx = 1
+do
+    local cfgMode = string.lower(tostring(Config.TriggerRules.Mode or "machinecount"))
+    local cfgMin  = Config.TriggerRules.MinMachinesCompleted or 0
+    local found   = false
+
+    for i, p in ipairs(triggerPresets) do
+        local pMode = string.lower(p.Mode)
+        if (cfgMode == "always" or cfgMin <= 0) and pMode == "always" then
+            presetIdx = i
+            found = true
+            break
+        elseif cfgMode == "panictime" and pMode == "panictime" then
+            presetIdx = i
+            found = true
+            break
+        elseif pMode == cfgMode and p.Min == cfgMin then
+            presetIdx = i
+            found = true
+            break
+        end
+    end
+
+    -- Jika angka di Config custom (misal MinMachinesCompleted = 4), otomatis ikut masuk daftar preset
+    if not found then
+        table.insert(triggerPresets, { Mode = Config.TriggerRules.Mode, Min = cfgMin })
+        presetIdx = #triggerPresets
+    end
+end
 
 minMachBtn.MouseButton1Click:Connect(function()
     presetIdx = (presetIdx % #triggerPresets) + 1
