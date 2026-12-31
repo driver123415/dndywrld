@@ -23,7 +23,7 @@ local Config = {
     -- ==========================================================================
     TriggerRules = {
         Mode                 = "MachineCount",
-        MinMachinesCompleted = 2,       -- Default: 1 mesin selesai baru mulai sapu ResearchCapsule (bisa diganti di UI)
+        MinMachinesCompleted = 1,       -- Default: 1 mesin selesai baru mulai sapu ResearchCapsule (bisa diganti di UI)
         AllowCloseAuraBeforeTrigger = true, -- false = 100% diam sebelum trigger tercapai | true = tetap sedot kapsul jika lewat dekat
     },
 
