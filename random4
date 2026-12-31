@@ -1,0 +1,3513 @@
+-- ==============================================================================
+-- SIMPLE AUTO-PICKUP v3 (REV 34 ENGINE + AUTO-DISCOVER TRIGGER)
+-- + 100% WAJIB RESEARCH CAPSULE -> TOTAL SLEEP SAMPAI NEXT FLOOR JIKA HABIS (0)
+-- + TRIGGER MIN MACHINES COMPLETED (DEFAULT: 1) + LIVE CAPSULE COUNTER UI
+-- + PANIC TIME ABORT (DEFAULT <= 10s) -> BATAL MISI & 1X BALIK KE REAL ELEVATOR
+-- + ANTI-CANCEL EKSTRAKSI MESIN + NEARBY DUAL-SPEED TWEEN (3.50/1.05) + AUTO-HIDE
+-- ==============================================================================
+
+-- ==============================================================================
+-- [SECTION 1] CONFIGURATION (PENGATURAN UTAMA)
+-- ==============================================================================
+local Config = {
+    AutoStart    = true,                -- true = langsung aktif saat script dieksekusi | false = tunggu tombol UI
+    AutoMinimize = false,               -- true = kondisi awal GUI langsung ter-minimize | false = terbuka penuh
+
+    -- ==========================================================================
+    -- [TRIGGER MULAI PICKUP - KONSEP AUTO-DISCOVER]
+    -- Mode:
+    --   "MachineCount" -> Mulai ambil ResearchCapsule setelah minimal X mesin selesai (Default: 1)
+    --   "Always"       -> Langsung jalan begitu floor aktif (tanpa tunggu mesin)
+    --   "PanicTime"    -> Hanya jalan saat Panic Time (sebelum batas PanicAbortSeconds)
+    --   "Either"       -> Jalan jika mesin >= MinMachinesCompleted ATAU Panic Time aktif
+    -- ==========================================================================
+    TriggerRules = {
+        Mode                 = "MachineCount",
+        MinMachinesCompleted = 2,       -- Default: 1 mesin selesai baru mulai sapu ResearchCapsule (bisa diganti di UI)
+        AllowCloseAuraBeforeTrigger = true, -- false = 100% diam sebelum trigger tercapai | true = tetap sedot kapsul jika lewat dekat
+    },
+
+    -- ==========================================================================
+    -- [PANIC TIME ABORT & KEMBALI KE REAL ELEVATOR]
+    -- ==========================================================================
+    ElevatorSafety = {
+        PanicAbortSeconds            = 10,   -- Wajib ABORT misi jika sisa waktu lift <= 10 detik (meski kapsul masih sisa!)
+        ReturnToElevatorOnAbort      = true, -- true = wajib 1x teleport pulang ke tengah Real Elevator (tidak boleh gagal)
+        NeverLeaveElevatorOnPanic    = true, -- true = jika sudah di dalam lift saat Panic Time, dilarang keluar lagi
+        WakeFromSleepOnPanic         = true, -- true = bangun sebentar dari SLEEP saat Panic Time untuk 1x wajib TP ke Real Elevator
+        InstantElevatorOnPanicIfDone = true, -- true = jika item wajib sudah 0 & Panic Time mulai, langsung 1x TP ke lift | false = tunggu tepat <= PanicAbortSeconds
+    },
+
+    -- Pengaturan NoClip Karakter & Prop (Hanya aktif saat sedang bergerak ke item)
+    NoClip = {
+        Enable = true,
+    },
+
+    -- Pengaturan Auto-Pickup & Prioritas Mutlak ResearchCapsule
+    Pickup = {
+        OnlyMandatoryItems     = true,  -- true = FOKUS 100% ResearchCapsule saja & TOTAL SLEEP saat habis | false = ambil item lain juga
+        SleepWhenCapsulesDone  = true,  -- true = TOTAL SHUTDOWN (lepas semua kontrol/NoClip/Aura/Hide) sampai next floor begitu ResearchCapsule = 0!
+        HideBeforeSleep        = true,  -- true = sebelum SLEEP coba 1x sembunyi ke tengah Safe Box (tidak dipaksa jika gagal)
+        MovementMode           = "Tween",-- Metode gerak jarak dekat & fallback: "Tween" (Dual-Speed WalkSim 3.50 / 1.05) atau "Instant"
+        TweenSpeed             = 3.50,  -- Kecepatan jalan di ruang terbuka (Rev 34)
+        NoClipTweenSpeed       = 1.05,  -- Kecepatan otomatis direm saat menembus tembok/collider agar 0% rollback (Rev 34)
+        PathfindFallback       = true,  -- true = otomatis memutar lewat NavMesh jika terhalang >= 2 lapis tembok
+
+        -- [JARAK DEKAT PAKAI TWEEN | JARAK JAUH PAKAI FREEFALL BYPASS]
+        FreefallBypass         = true,  -- true = Jarak jauh (>= 65 studs) pakai Freefall Bypass | false = selalu pakai Tween
+        FreefallMinDistance    = 65,    -- Di bawah 65 studs LANGSUNG pakai Dual-Speed WalkSim Tween (3.50 / 1.05)
+        FreefallMaxRetries     = 3,     -- Batas gagal/rollback (3x) sebelum otomatis fallback ke Dual-Speed WalkSim Tween
+        FreefallDropDepth      = 14,    -- Kedalaman tembus lantai (studs)
+        FreefallDropSpeed      = 1.25,  -- Multiplier kecepatan turun tembus lantai
+        FreefallBypassDelay    = 0.26,  -- Waktu tahan Freefall (detik) sebelum Instant TP ke item
+
+        -- [AURA & PROTEKSI EKSTRAKSI MESIN (ANTI-CANCEL)]
+        AuraRange              = 30,    -- Jarak sedot otomatis ProximityPrompt saat jalan bebas (studs)
+        ExtractCloseAuraRange  = 30,    -- Jarak sedot otomatis saat sedang Ekstraksi Mesin (TIDAK nge-cancel mesin!)
+        ExtractAuraOnlyCapsule = true,  -- true = saat ekstraksi hanya sedot ResearchCapsule yang dekat
+
+        -- [FULL MONSTER SAFETY & AUTO-HIDE COLLIDER (ANTI-MATI SAAT NGETWEEN)]
+        AvoidMonsters          = true,  -- true = aktifkan deteksi monster, cek jalur koridor, & auto-hide
+        AutoHideOnThreat       = true,  -- true = langsung sembunyi ke tengah Thick Collider terdekat jika ter-spot / monster masuk SafeRadius
+        UseUnderFloorArcHide   = true,  -- true = kabur ke Safe Box pakai lengkungan bawah lantai (Rev 34)
+        HideArcDepth           = 8.5,   -- Kedalaman puncak lengkungan bawah lantai (studs)
+        HideArcSpeed           = 1.65,  -- Kecepatan gerak lengkungan bawah lantai
+        MinHideThickness       = 3.5,   -- Ketebalan minimal Collider (X & Z studs)
+        HideEnterSpeed         = 3.50,  -- Kecepatan lari ke tengah Collider (fallback)
+        ResumeSafeDelay        = 3.5,   -- Waktu tunggu (detik) di tengah Collider setelah monster menjauh
+
+        SafeRadius             = 30,    -- Radius bahaya monster aktif biasa di sekitar karakter kita
+        ItemMonsterSafeDist    = 26,    -- Jarak aman minimal item biasa dari monster aktif
+        CapsuleMonsterSafeDist = 20,    -- Jarak aman khusus ResearchCapsule dari monster aktif
+        LethalRadius           = 60,    -- Jarak wajib hindar khusus Lethal Monster (One-Hit Kill)
+        LooseRadius            = 10,    -- Jarak hindar dari monster pasif
+
+        -- [HIRARKI ITEM]
+        MandatoryList = {               -- TIER 0 (WAJIB 100%, tidak pernah masuk blacklist permanen)
+            "ResearchCapsule",
+            "Ornament"
+        },
+        MandatoryPromptKeywords = {     -- Cadangan: deteksi lewat teks ProximityPrompt (misal "5 Ornaments")
+            "ornament"
+        },
+        PriorityList = {                -- TIER 1 (Aktif jika OnlyMandatoryItems = false)
+            "Tape",
+            "HolidayCollectibleItem",
+            "Holiday Collectible Item"
+        },
+        SecondPriorityList = {          -- TIER 2 (Aktif jika OnlyMandatoryItems = false)
+            "Bandage",
+            "HealthKit"
+        },
+        IgnoreList = {                  -- Blacklist mutlak
+            "Pop", "PopBottle", "JumperCable", "Valve", "SmokeBomb",
+            "EjectButton", "Box chocolates", "ChocolateBox", "AirHorn",
+            "EnigmaCandy", "Gumball", "StealthCandy", "SpeedCandy",
+            "SkillCheckCandy", "ExtractionSpeedCandy", "StaminaCandy",
+            "Chocolate", "ProteinBar", "Jawbreaker", "FakeCapsule"
+        },
+
+        -- Daftar Monster Khusus (Mendukung Labs Normalizer seperti TwistedDessa)
+        LethalMonsters = {
+            "DandyMonster", "DyleMonster", "DiodaMonster", "DessaMonster"
+        },
+        LooseMonsters = {
+            "SquirmMonster", "BlottMonster", "RazzleDazzleMonster",
+            "RodgerMonster", "ConnieMonster", "GourdyMonster"
+        }
+    },
+
+    -- Visual ESP Ringan (Otomatis mati saat SLEEP agar layar bersih)
+    RangeESP = true,
+    ItemESP  = {
+        Enable = true
+    }
+}
+
+-- ==============================================================================
+-- [SECTION 2] INITIALIZATION & MULTI-INSTANCE CLEANUP
+-- ==============================================================================
+local INGAME_PLACE_ID = 16552821455
+if game.PlaceId ~= INGAME_PLACE_ID then
+    print("[SIMPLE PICKUP v3] Not in-game. Script disabled.")
+    return
+end
+
+local Players            = game:GetService("Players")
+local TweenService       = game:GetService("TweenService")
+local Workspace          = game:GetService("Workspace")
+local ReplicatedStorage  = game:GetService("ReplicatedStorage")
+local CoreGui            = game:GetService("CoreGui")
+local RunService         = game:GetService("RunService")
+local PathfindingService = game:GetService("PathfindingService")
+
+local player    = Players.LocalPlayer
+local character = player.Character
+local rootPart  = character and character:FindFirstChild("HumanoidRootPart")
+
+local DEFAULT_GRAVITY   = (Workspace.Gravity > 10) and Workspace.Gravity or 196.2
+local WALKSIM_BIND_NAME = "_SimplePickupWalkSim"
+
+if type(_G.__SimplePickupCleanup) == "function" then
+    pcall(_G.__SimplePickupCleanup)
+end
+local myInstance = {}
+_G.__SimplePickupInstance = myInstance
+
+local function isInstanceAlive()
+    return _G.__SimplePickupInstance == myInstance
+end
+
+local function restoreNormalGravity()
+    Workspace.Gravity = DEFAULT_GRAVITY
+end
+
+-- Runtime State
+local isPickupEnabled             = false
+local isMovingToItem              = false
+local isEmergencyHiding           = false
+local isPathfinding               = false
+local isDoingFreefallBypass       = false
+local abortMovement               = false
+local forceCharNoClip             = false
+local walkSimToken                = 0
+local activeTween                 = nil
+local savedOrigWalkSpeed          = nil
+local lastValidFloorY             = nil
+local lastKnownFloorMap           = nil
+local lastColliderScanClock       = 0
+local lastColliderScanRoom        = nil
+local lastFreefallSuccessClock    = 0
+local cachedRealElevCF            = nil
+local cachedRealElevRoom          = nil
+local elevSafetyFloorPart         = nil
+
+-- Pelacakan Status Per-Floor (Reset otomatis setiap pindah floor baru)
+local floorActiveTimestamp        = nil
+local allGensDoneTimestamp        = nil
+local hadCapsulesThisFloor        = false
+local floorSleepMap               = nil -- Jika == currentMap: TOTAL SHUTDOWN sampai next floor!
+local floorAbortedByPanicMap      = nil -- Jika == currentMap: Sudah abort PanicTime & balik lift
+local hasEnteredElevatorThisFloor = false
+
+local cachedCharParts        = {}
+local cachedAllCols          = {}
+local cachedHideCols         = {}
+local cachedNoClipParts      = {}
+local originalCollideStates  = setmetatable({}, { __mode = "k" })
+local tempColliderStates     = setmetatable({}, { __mode = "k" })
+local tempFloorCollideStates = setmetatable({}, { __mode = "k" })
+local compromisedHideCols    = setmetatable({}, { __mode = "k" })
+local activeHoldConns        = {}
+local failedRollbackZones    = {}
+
+local AGENT_PARAMS            = { AgentRadius = 1.6, AgentHeight = 5.0, AgentCanJump = false, AgentCanClimb = false, WaypointSpacing = 2.5 }
+local AGENT_PARAMS_FALLBACK   = { AgentRadius = 1.2, AgentHeight = 4.5, AgentCanJump = false, AgentCanClimb = false, WaypointSpacing = 2.0 }
+local AGENT_PARAMS_LASTRESORT = { AgentRadius = 0.9, AgentHeight = 4.0, AgentCanJump = false, AgentCanClimb = false, WaypointSpacing = 1.5 }
+
+local statusTextLabel    = nil
+local infoTextLabel      = nil
+local mandatoryListLabel = nil
+local currentStatus      = "PICKUP: OFF"
+
+local function setUIStatus(txt)
+    currentStatus = txt
+    if statusTextLabel and statusTextLabel.Parent then
+        statusTextLabel.Text = txt
+    end
+end
+
+local function restoreOriginalWalkSpeed()
+    local hum = character and character:FindFirstChildOfClass("Humanoid")
+    if hum and hum.Parent and savedOrigWalkSpeed then
+        hum.WalkSpeed = savedOrigWalkSpeed
+    end
+end
+
+local function rebuildCharPartCache(c)
+    table.clear(cachedCharParts)
+    if not c then return end
+    for _, part in ipairs(c:GetDescendants()) do
+        if part:IsA("BasePart") then
+            table.insert(cachedCharParts, part)
+        end
+    end
+end
+
+if character then rebuildCharPartCache(character) end
+
+local charAddedConn = player.CharacterAdded:Connect(function(c)
+    if not isInstanceAlive() then return end
+    character = c
+    rootPart  = c:WaitForChild("HumanoidRootPart", 10)
+    rebuildCharPartCache(c)
+    restoreNormalGravity()
+    savedOrigWalkSpeed          = nil
+    lastValidFloorY             = nil
+    isMovingToItem              = false
+    isEmergencyHiding           = false
+    isPathfinding               = false
+    isDoingFreefallBypass       = false
+    forceCharNoClip             = false
+    hasEnteredElevatorThisFloor = false
+    table.clear(failedRollbackZones)
+end)
+
+local steppedConn = RunService.Stepped:Connect(function()
+    if not isInstanceAlive() then return end
+    if (forceCharNoClip or (Config.NoClip.Enable and isMovingToItem) or isEmergencyHiding) and character then
+        for i = 1, #cachedCharParts do
+            local part = cachedCharParts[i]
+            if part and part.Parent and part.CanCollide then
+                part.CanCollide = false
+            end
+        end
+    end
+end)
+
+-- ==============================================================================
+-- [SECTION 3] MAP, NEW HUD, TRIGGER RULES, PANIC TIMER & ELEVATOR HELPERS
+-- ==============================================================================
+local function getMap()
+    local cr = Workspace:FindFirstChild("CurrentRoom")
+    local m  = cr and cr:FindFirstChildWhichIsA("Model")
+    if m and m ~= lastKnownFloorMap then
+        lastKnownFloorMap           = m
+        floorActiveTimestamp        = nil
+        allGensDoneTimestamp        = nil
+        hadCapsulesThisFloor        = false
+        floorSleepMap               = nil
+        floorAbortedByPanicMap      = nil
+        hasEnteredElevatorThisFloor = false
+        cachedRealElevCF            = nil
+        cachedRealElevRoom          = nil
+        if elevSafetyFloorPart then pcall(function() elevSafetyFloorPart:Destroy() end); elevSafetyFloorPart = nil end
+        table.clear(failedRollbackZones)
+        print("[SIMPLE PICKUP v3] Floor baru terdeteksi! Status SLEEP & Panic Abort di-reset.")
+    end
+    return m
+end
+
+local function isFloorSleeping(map)
+    local m = map or getMap()
+    if not m then return false end
+    return (floorSleepMap == m) or (floorAbortedByPanicMap == m)
+end
+
+local function isFloorInProgress()
+    local mv  = ReplicatedStorage:FindFirstChild("MatchValues")
+    local fip = mv and mv:FindFirstChild("FloorInProgress")
+    if fip and fip:IsA("BoolValue") then
+        return fip.Value
+    end
+    return true
+end
+
+local function getFloorStatusChild(childName)
+    local pGui = player:FindFirstChild("PlayerGui")
+    if not pGui then return nil end
+    local hud         = pGui:FindFirstChild("HUD")
+    local topbar      = hud and hud:FindFirstChild("Topbar")
+    local floorStatus = topbar and topbar:FindFirstChild("FloorStatus")
+    return floorStatus and floorStatus:FindFirstChild(childName) or nil
+end
+
+local function getModelCenter(model)
+    if not model or not model:IsA("Model") then return nil end
+    local total, n = Vector3.zero, 0
+    for _, p in pairs(model:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name ~= "DoorHitbox" then
+            total = total + p.Position
+            n = n + 1
+        end
+    end
+    return n > 0 and (total / n) or nil
+end
+
+local function getWorldBoxSize(part)
+    local cf = part.CFrame
+    local sz = part.Size
+    local wx = math.abs(cf.RightVector.X) * sz.X + math.abs(cf.UpVector.X) * sz.Y + math.abs(cf.LookVector.X) * sz.Z
+    local wy = math.abs(cf.RightVector.Y) * sz.X + math.abs(cf.UpVector.Y) * sz.Y + math.abs(cf.LookVector.Y) * sz.Z
+    local wz = math.abs(cf.RightVector.Z) * sz.X + math.abs(cf.UpVector.Z) * sz.Y + math.abs(cf.LookVector.Z) * sz.Z
+    return Vector3.new(wx, wy, wz)
+end
+
+-- Deteksi fase transisi: 'Voting ends in...', 'Doors opening in...', 'Intermission'
+local function isVotingOrDoorsTransitionActive()
+    local pGui = player:FindFirstChild("PlayerGui")
+    if not pGui then return false end
+
+    local function checkTextLabel(lbl)
+        if lbl and lbl:IsA("TextLabel") and lbl.Visible then
+            local txt = string.lower(tostring(lbl.Text or ""))
+            if string.find(txt, "doors opening in", 1, true)
+                or string.find(txt, "opening in", 1, true)
+                or string.find(txt, "voting ends in", 1, true)
+                or string.find(txt, "intermission", 1, true) then
+                return true
+            end
+        end
+        return false
+    end
+
+    local hud         = pGui:FindFirstChild("HUD")
+    local topbar      = hud and hud:FindFirstChild("Topbar")
+    local floorStatus = topbar and topbar:FindFirstChild("FloorStatus")
+    if floorStatus then
+        for _, d in ipairs(floorStatus:GetDescendants()) do
+            if checkTextLabel(d) then return true end
+        end
+    end
+
+    local screenGui = pGui:FindFirstChild("ScreenGui")
+    local menu      = screenGui and screenGui:FindFirstChild("Menu")
+    local topBar    = menu and menu:FindFirstChild("TopBar")
+    if topBar and checkTextLabel(topBar:FindFirstChild("Message")) then
+        return true
+    end
+
+    return false
+end
+
+-- Membaca progres mesin: Prioritas HUD.Topbar.FloorStatus.MachineCount -> Fisik Generators -> UI Lama
+local function getMachineProgress()
+    local machineLbl = getFloorStatusChild("MachineCount")
+    if machineLbl and machineLbl:IsA("TextLabel") then
+        local cur, tot = string.match(machineLbl.Text, "(%d+)%s*/%s*(%d+)")
+        if cur and tot then
+            return tonumber(cur), tonumber(tot)
+        end
+    end
+
+    local map = getMap()
+    local genFolder = map and map:FindFirstChild("Generators")
+    if genFolder then
+        local doneCount, totalCount = 0, 0
+        for _, gen in ipairs(genFolder:GetChildren()) do
+            if gen:IsA("Model") then
+                totalCount = totalCount + 1
+                local stats = gen:FindFirstChild("Stats")
+                if stats and stats:FindFirstChild("Completed") and stats.Completed.Value then
+                    doneCount = doneCount + 1
+                end
+            end
+        end
+        if totalCount > 0 then
+            return doneCount, totalCount
+        end
+    end
+
+    local pGui = player:FindFirstChild("PlayerGui")
+    if pGui then
+        local specGui  = pGui:FindFirstChild("SpectatorGui")
+        local info     = specGui and specGui:FindFirstChild("InfoFrame")
+        local genFrame = info and info:FindFirstChild("GeneratorFrame")
+        local msg      = genFrame and genFrame:FindFirstChild("Message")
+        if msg and msg:IsA("TextLabel") then
+            local cur, tot = string.match(msg.Text, "(%d+)%s*/%s*(%d+)")
+            if cur and tot then
+                return tonumber(cur), tonumber(tot)
+            end
+        end
+    end
+
+    return 0, 0
+end
+
+local function isAllGeneratorsDone()
+    local map = getMap()
+    local genFolder = map and map:FindFirstChild("Generators")
+    if not genFolder or #genFolder:GetChildren() == 0 then
+        allGensDoneTimestamp = nil
+        return false
+    end
+    for _, gen in ipairs(genFolder:GetChildren()) do
+        if gen:IsA("Model") then
+            local stats = gen:FindFirstChild("Stats")
+            local completed = stats and stats:FindFirstChild("Completed") and stats.Completed.Value
+            if not completed then
+                allGensDoneTimestamp = nil
+                return false
+            end
+        end
+    end
+    if not allGensDoneTimestamp then
+        allGensDoneTimestamp = os.clock()
+    end
+    return true
+end
+
+-- Membaca sisa detik countdown lift saat Panic Time (HUD baru + fallback UI lama)
+local function getElevatorCountdownSeconds()
+    local function extractSec(lbl)
+        if lbl and lbl:IsA("TextLabel") and lbl.Visible then
+            local txtLower = string.lower(tostring(lbl.Text or ""))
+            local sec = string.match(txtLower, "elevator leaves in (%d+)")
+                or string.match(txtLower, "leaves in (%d+)")
+                or string.match(txtLower, "closing in (%d+)")
+            if sec then return tonumber(sec) end
+        end
+        return nil
+    end
+
+    local pGui = player:FindFirstChild("PlayerGui")
+    if not pGui then return nil end
+
+    local hud         = pGui:FindFirstChild("HUD")
+    local topbar      = hud and hud:FindFirstChild("Topbar")
+    local floorStatus = topbar and topbar:FindFirstChild("FloorStatus")
+    if floorStatus then
+        local mcSec = extractSec(floorStatus:FindFirstChild("MachineCount"))
+        if mcSec then return mcSec end
+        for _, d in ipairs(floorStatus:GetDescendants()) do
+            local s = extractSec(d)
+            if s then return s end
+        end
+    end
+
+    local screenGui = pGui:FindFirstChild("ScreenGui")
+    local menu      = screenGui and screenGui:FindFirstChild("Menu")
+    local topBar    = menu and menu:FindFirstChild("TopBar")
+    if topBar then
+        local s = extractSec(topBar:FindFirstChild("Message"))
+        if s then return s end
+    end
+
+    return nil
+end
+
+local function isPanicTimeActive()
+    local secLeft = getElevatorCountdownSeconds()
+    if secLeft ~= nil then
+        return true, secLeft
+    end
+    if isAllGeneratorsDone() then
+        local estLeft = allGensDoneTimestamp and math.max(0, math.floor(30 - (os.clock() - allGensDoneTimestamp))) or nil
+        return true, estLeft
+    end
+    return false, nil
+end
+
+local function isPanicDeadlineReached()
+    local abortSec = Config.ElevatorSafety.PanicAbortSeconds or 10
+    local secLeft  = getElevatorCountdownSeconds()
+    if secLeft ~= nil and secLeft <= abortSec then
+        return true, secLeft
+    end
+    -- Fallback pengaman jika teks timer tidak terbaca: asumsi durasi Panic Time standar 30 detik
+    if isAllGeneratorsDone() and allGensDoneTimestamp then
+        local elapsed = os.clock() - allGensDoneTimestamp
+        local estLeft = math.max(0, math.floor(30 - elapsed))
+        if elapsed >= math.max(30 - abortSec, 12) then
+            return true, estLeft
+        end
+    end
+    return false, secLeft
+end
+
+-- Mengecek syarat mulai dari Config.TriggerRules (Konsep Auto-Discover)
+local function isTriggerConditionMet()
+    local mode   = string.lower(tostring(Config.TriggerRules.Mode or "machinecount"))
+    local minReq = Config.TriggerRules.MinMachinesCompleted or 1
+    local curGen, totGen = getMachineProgress()
+    local panicNow       = isPanicTimeActive()
+
+    if mode == "always" or minReq <= 0 then
+        return true, "Always"
+    elseif mode == "panictime" then
+        return panicNow, panicNow and "Panic Time" or string.format("Tunggu Panic (%d/%d)", curGen, totGen)
+    elseif mode == "machinecount" then
+        if curGen >= minReq or panicNow then
+            return true, string.format("Mesin %d/%d", curGen, totGen)
+        end
+        return false, string.format("WAIT MESIN %d/%d", curGen, minReq)
+    elseif mode == "either" then
+        if panicNow or curGen >= minReq then
+            return true, "Trigger OK"
+        end
+        return false, string.format("WAIT MESIN %d/%d", curGen, minReq)
+    end
+    return true, "OK"
+end
+
+-- Deteksi akurat apakah karakter sedang Ekstraksi Mesin (TIDAK PERNAH DI-CANCEL!)
+local function isExtractingMachine()
+    local char = player.Character
+    local dec  = char and char:FindFirstChild("Decoding")
+    if dec and dec.Value ~= nil then
+        return true
+    end
+
+    local pGui = player:FindFirstChild("PlayerGui")
+    if not pGui then return false end
+
+    local screenGui = pGui:FindFirstChild("ScreenGui")
+    local menu      = screenGui and screenGui:FindFirstChild("Menu")
+    local stopGen   = menu and menu:FindFirstChild("StopGenerator")
+    if stopGen and stopGen.Visible and stopGen.Position.Y.Scale > 0.05 and stopGen.Position.Y.Scale < 0.98 then
+        return true
+    end
+
+    local hud = pGui:FindFirstChild("HUD")
+    if hud then
+        local hudStop = hud:FindFirstChild("StopGenerator", true)
+        if hudStop and hudStop:IsA("GuiObject") and hudStop.Visible then
+            return true
+        end
+    end
+
+    return false
+end
+
+local function getSafeWalkY(referenceY)
+    if rootPart and not isDoingFreefallBypass and rootPart.Position.Y > -50 and rootPart.Position.Y < 200 then
+        local hum = character and character:FindFirstChildOfClass("Humanoid")
+        local st  = hum and hum:GetState()
+        if st ~= Enum.HumanoidStateType.Freefall and math.abs(rootPart.AssemblyLinearVelocity.Y) < 5 then
+            lastValidFloorY = rootPart.Position.Y
+        end
+        return lastValidFloorY or rootPart.Position.Y
+    end
+    return referenceY or lastValidFloorY or 100
+end
+
+local function getTargetStandingY(rawTargetY, isAlreadyStandingHeight)
+    local walkY = getSafeWalkY(rawTargetY)
+    if not rawTargetY then return walkY end
+    local standY = isAlreadyStandingHeight and rawTargetY or (rawTargetY + 3.0)
+    if math.abs(standY - walkY) <= 1.8 then
+        return walkY
+    end
+    return standY
+end
+
+local function clampPositionAboveFloor(pt)
+    local walkY = getSafeWalkY(pt.Y)
+    if math.abs(pt.Y - walkY) <= 1.8 then
+        return Vector3.new(pt.X, walkY, pt.Z)
+    end
+    return Vector3.new(pt.X, pt.Y, pt.Z)
+end
+
+-- Titik tengah kabin Real Elevator (Rev 34 Anti-Ramp: Bounding Box part kabin + Raycast lantai)
+local function getRealElevatorCFrame()
+    local curMap = getMap()
+    local walkY  = getSafeWalkY()
+
+    if cachedRealElevCF and cachedRealElevRoom == curMap then
+        return cachedRealElevCF
+    end
+
+    local elevatorsFolder = Workspace:FindFirstChild("Elevators")
+    if elevatorsFolder then
+        for _, obj in ipairs(elevatorsFolder:GetChildren()) do
+            if obj.Name == "Elevator" and obj:IsA("Model") then
+                local dandyStore = obj:FindFirstChild("DandyStore")
+                local doorHitbox = obj:FindFirstChild("DoorHitbox", true)
+
+                local minX, maxX = math.huge, -math.huge
+                local minY, maxY = math.huge, -math.huge
+                local minZ, maxZ = math.huge, -math.huge
+                local validCount = 0
+
+                for _, p in ipairs(obj:GetDescendants()) do
+                    if p:IsA("BasePart") and p.Transparency < 0.90 then
+                        local isStore = dandyStore and p:IsDescendantOf(dandyStore)
+                        local isDoor  = (doorHitbox and (p == doorHitbox or p:IsDescendantOf(doorHitbox)))
+                            or p.Name == "DoorHitbox"
+                            or p.Name == "ElevatorPrompt"
+                        if not isStore and not isDoor then
+                            local pos = p.Position
+                            local wSz = getWorldBoxSize(p)
+                            local hx, hy, hz = wSz.X * 0.5, wSz.Y * 0.5, wSz.Z * 0.5
+                            if (pos.X - hx) < minX then minX = pos.X - hx end
+                            if (pos.X + hx) > maxX then maxX = pos.X + hx end
+                            if (pos.Y - hy) < minY then minY = pos.Y - hy end
+                            if (pos.Y + hy) > maxY then maxY = pos.Y + hy end
+                            if (pos.Z - hz) < minZ then minZ = pos.Z - hz end
+                            if (pos.Z + hz) > maxZ then maxZ = pos.Z + hz end
+                            validCount = validCount + 1
+                        end
+                    end
+                end
+
+                local cabinCenter = (validCount > 0)
+                    and Vector3.new((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5)
+                    or ((obj.PrimaryPart and obj.PrimaryPart.Position) or getModelCenter(obj))
+
+                if cabinCenter then
+                    local targetXZ = cabinCenter
+                    if doorHitbox and doorHitbox.Parent then
+                        local dPos = doorHitbox:IsA("BasePart") and doorHitbox.Position or doorHitbox:GetPivot().Position
+                        local vec  = Vector3.new(cabinCenter.X - dPos.X, 0, cabinCenter.Z - dPos.Z)
+                        if vec.Magnitude > 0.5 then
+                            targetXZ = cabinCenter + (vec.Unit * 1.5)
+                        end
+                    end
+
+                    local rayFloorY = nil
+                    pcall(function()
+                        local rp = RaycastParams.new()
+                        rp.FilterType = Enum.RaycastFilterType.Include
+                        rp.FilterDescendantsInstances = { obj }
+                        rp.IgnoreWater = true
+                        local hit = Workspace:Raycast(Vector3.new(targetXZ.X, cabinCenter.Y + 6.0, targetXZ.Z), Vector3.new(0, -30, 0), rp)
+                        if hit and hit.Position then
+                            rayFloorY = hit.Position.Y + 3.15
+                        end
+                    end)
+
+                    local baseFloorY = rayFloorY or walkY or ((validCount > 0) and (minY + 3.2)) or cabinCenter.Y
+                    if walkY and math.abs(baseFloorY - walkY) <= 3.5 then
+                        baseFloorY = math.max(baseFloorY, walkY + 0.15)
+                    end
+
+                    cachedRealElevCF   = CFrame.new(targetXZ.X, baseFloorY, targetXZ.Z)
+                    cachedRealElevRoom = curMap
+                    return cachedRealElevCF
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function isCurrentlyInsideElevator()
+    if not rootPart then return false end
+    local realCF = getRealElevatorCFrame()
+    if not realCF then return false end
+    local flatDist = Vector2.new(rootPart.Position.X - realCF.Position.X, rootPart.Position.Z - realCF.Position.Z).Magnitude
+    return (flatDist <= 13.5 and math.abs(rootPart.Position.Y - realCF.Position.Y) <= 14)
+end
+
+-- Filter Monster & Item
+local function getCanonicalMonsterName(rawName)
+    if type(rawName) ~= "string" or rawName == "" then return "" end
+    local base = string.gsub(rawName, "^[Tt]wisted[%s_%-]*", "")
+    base = string.gsub(base, "[Mm]onster$", "")
+    if base == "" then return rawName end
+    return base .. "Monster"
+end
+
+local function getMonsterPart(monster)
+    if not monster or not monster:IsA("Model") then return nil end
+    return monster.PrimaryPart
+        or monster:FindFirstChild("HumanoidRootPart")
+        or monster:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function isLooseMonsterName(mName)
+    if not mName then return false end
+    local canon = getCanonicalMonsterName(mName)
+    local lower = canon:lower()
+    for _, looseName in ipairs(Config.Pickup.LooseMonsters or {}) do
+        local cLoose = getCanonicalMonsterName(looseName)
+        if canon == cLoose or lower:find(cLoose:lower(), 1, true) then return true end
+    end
+    return false
+end
+
+local function isLethalMonsterName(mName)
+    if not mName then return false end
+    local canon = getCanonicalMonsterName(mName)
+    local lower = canon:lower()
+    for _, lethalName in ipairs(Config.Pickup.LethalMonsters or {}) do
+        local cLethal = getCanonicalMonsterName(lethalName)
+        if canon == cLethal or lower:find(cLethal:lower(), 1, true) then return true end
+    end
+    if lower:find("dandy") or lower:find("dyle") or lower:find("dioda") or lower:find("dessa") then
+        return true
+    end
+    return false
+end
+
+local function isPlayerSpotted()
+    local chaseCount = player:GetAttribute("ChaseCount")
+    if type(chaseCount) == "number" and chaseCount > 0 then
+        return true
+    end
+
+    local pGui = player:FindFirstChild("PlayerGui")
+    if pGui then
+        local hud = pGui:FindFirstChild("HUD")
+        local se  = hud and hud:FindFirstChild("SpottedEye")
+        local eye = se and se:FindFirstChild("Eye")
+        if se and se.Visible and eye and eye:IsA("ImageLabel") and eye.Visible and type(eye.ImageTransparency) == "number" then
+            if eye.ImageTransparency < 0.5 then return true end
+        end
+
+        local screenGui   = pGui:FindFirstChild("ScreenGui")
+        local monsterIcon = screenGui and screenGui:FindFirstChild("MonsterIcon")
+        if monsterIcon and monsterIcon.Visible and type(monsterIcon.ImageTransparency) == "number" then
+            if monsterIcon.ImageTransparency < 0.99 then return true end
+        end
+    end
+
+    local map = getMap()
+    local monstersFolder = map and map:FindFirstChild("Monsters")
+    if monstersFolder then
+        for _, m in ipairs(monstersFolder:GetChildren()) do
+            if m:FindFirstChild("ChasingValue") and m.ChasingValue.Value == character then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function isThreatened(targetPosition, customRadius)
+    if not Config.Pickup.AvoidMonsters then return false end
+    local checkPos = targetPosition or (rootPart and rootPart.Position)
+    if not checkPos then return false end
+
+    local isSelfCheck = rootPart and ((checkPos - rootPart.Position).Magnitude <= 5)
+    if isSelfCheck and isCurrentlyInsideElevator() then return false end
+    if isSelfCheck and isPlayerSpotted() then return true end
+
+    local baseRadius = customRadius or Config.Pickup.SafeRadius or 30
+    local map = getMap()
+    local monstersFolder = map and map:FindFirstChild("Monsters")
+    if monstersFolder then
+        for _, monster in ipairs(monstersFolder:GetChildren()) do
+            if monster:IsA("Model") then
+                if isSelfCheck and monster:FindFirstChild("ChasingValue") and monster.ChasingValue.Value == character then
+                    return true
+                end
+                local mPart = getMonsterPart(monster)
+                if mPart then
+                    local dist = (mPart.Position - checkPos).Magnitude
+                    if isLethalMonsterName(monster.Name) then
+                        if dist <= (Config.Pickup.LethalRadius or 60) then return true end
+                    elseif isLooseMonsterName(monster.Name) then
+                        if not isSelfCheck and dist <= (Config.Pickup.LooseRadius or 10) then return true end
+                    else
+                        if dist <= baseRadius then return true end
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function matchesNameList(itemName, list)
+    local nameLower = string.lower(tostring(itemName or ""))
+    for _, target in ipairs(list or {}) do
+        local tLower = string.lower(target)
+        if nameLower == tLower or string.find(nameLower, tLower, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function isIgnored(itemName)        return matchesNameList(itemName, Config.Pickup.IgnoreList) end
+local function isMandatory(itemName, itemObj)
+    if isIgnored(itemName) then return false end
+    if matchesNameList(itemName, Config.Pickup.MandatoryList) then return true end
+    if itemObj and Config.Pickup.MandatoryPromptKeywords then
+        local prox = itemObj:FindFirstChildWhichIsA("ProximityPrompt", true)
+        if prox then
+            local objTxt = string.lower(tostring(prox.ObjectText or ""))
+            for _, kw in ipairs(Config.Pickup.MandatoryPromptKeywords) do
+                if string.find(objTxt, string.lower(kw), 1, true) then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+local function isPriority(itemName)       return matchesNameList(itemName, Config.Pickup.PriorityList) end
+local function isSecondPriority(itemName) return matchesNameList(itemName, Config.Pickup.SecondPriorityList) end
+
+local function getItemPriorityTier(itemName, itemObj)
+    if not itemName or isIgnored(itemName) then return nil end
+    if isMandatory(itemName, itemObj) then return 0 end
+    if Config.Pickup.OnlyMandatoryItems then return nil end
+    if isPriority(itemName) then return 1 end
+    if isSecondPriority(itemName) then return 2 end
+    return 3
+end
+
+-- Menghitung jumlah ResearchCapsule yang masih tersisa di floor saat ini
+local function getRemainingCapsulesCount()
+    local map = getMap()
+    local itemsFolder = map and map:FindFirstChild("Items")
+    if not itemsFolder then return 0 end
+    local count = 0
+    for _, item in ipairs(itemsFolder:GetChildren()) do
+        if item:IsA("Model") and item.Parent and isMandatory(item.Name, item) then
+            count = count + 1
+        end
+    end
+    if count > 0 then
+        hadCapsulesThisFloor = true
+    end
+    return count
+end
+
+local function getMinDistanceToMonsters(pt)
+    local minDist = math.huge
+    local map = getMap()
+    local monstersFolder = map and map:FindFirstChild("Monsters")
+    if monstersFolder then
+        for _, m in ipairs(monstersFolder:GetChildren()) do
+            if m:IsA("Model") then
+                local p = getMonsterPart(m)
+                if p then
+                    local d = (p.Position - pt).Magnitude
+                    if d < minDist then minDist = d end
+                end
+            end
+        end
+    end
+    return minDist
+end
+
+local function getClosestActiveMonsterPos(fromPt)
+    local closestPos, closestDist = nil, math.huge
+    local map = getMap()
+    local monstersFolder = map and map:FindFirstChild("Monsters")
+    if monstersFolder then
+        for _, m in ipairs(monstersFolder:GetChildren()) do
+            if m:IsA("Model") and not isLooseMonsterName(m.Name) then
+                local p = getMonsterPart(m)
+                if p then
+                    local d = Vector2.new(p.Position.X - fromPt.X, p.Position.Z - fromPt.Z).Magnitude
+                    if d < closestDist then closestDist = d; closestPos = p.Position end
+                end
+            end
+        end
+    end
+    return closestPos, closestDist
+end
+
+local function isNearLethalMonster(pt, extraMargin)
+    if not pt or not Config.Pickup.AvoidMonsters then return false end
+    local map = getMap()
+    local monstersFolder = map and map:FindFirstChild("Monsters")
+    if not monstersFolder then return false end
+    local lethalRad = (Config.Pickup.LethalRadius or 60) + (extraMargin or 0)
+    for _, m in ipairs(monstersFolder:GetChildren()) do
+        if m:IsA("Model") and isLethalMonsterName(m.Name) then
+            local mp = getMonsterPart(m)
+            if mp and (mp.Position - pt).Magnitude <= lethalRad then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function isPointNearPassiveMonster(pt, customRadius)
+    if not Config.Pickup.AvoidMonsters then return false end
+    local map = getMap()
+    local monstersFolder = map and map:FindFirstChild("Monsters")
+    if not monstersFolder then return false end
+    local checkRad = customRadius or (Config.Pickup.LooseRadius or 10)
+    for _, m in ipairs(monstersFolder:GetChildren()) do
+        if m:IsA("Model") and isLooseMonsterName(m.Name) then
+            local p = getMonsterPart(m)
+            if p and (p.Position - pt).Magnitude <= checkRad then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function isItemAreaDangerous(itemPos, isCapsule, willWalkByTween)
+    if not Config.Pickup.AvoidMonsters then return false end
+    local map = getMap()
+    local monstersFolder = map and map:FindFirstChild("Monsters")
+    if not monstersFolder then return false end
+
+    local activeSafeDist  = isCapsule
+        and (Config.Pickup.CapsuleMonsterSafeDist or 20)
+        or (Config.Pickup.ItemMonsterSafeDist or 26)
+    local passiveSafeDist = math.max((Config.Pickup.LooseRadius or 10) - 1, 8.5)
+    local lethalSafeDist  = Config.Pickup.LethalRadius or 60
+
+    for _, m in ipairs(monstersFolder:GetChildren()) do
+        if m:IsA("Model") then
+            local mp = getMonsterPart(m)
+            if mp then
+                local distToItem = Vector2.new(mp.Position.X - itemPos.X, mp.Position.Z - itemPos.Z).Magnitude
+                local isLethal   = isLethalMonsterName(m.Name)
+                local isLoose    = isLooseMonsterName(m.Name)
+                local reqDist    = isLethal and lethalSafeDist or (isLoose and passiveSafeDist or activeSafeDist)
+
+                if distToItem <= reqDist then
+                    return true
+                end
+
+                if willWalkByTween and not isLoose and rootPart then
+                    local pA    = rootPart.Position
+                    local ab    = itemPos - pA
+                    local lenSq = ab.X * ab.X + ab.Z * ab.Z
+                    if lenSq > 1 then
+                        local t = math.clamp(((mp.Position.X - pA.X) * ab.X + (mp.Position.Z - pA.Z) * ab.Z) / lenSq, 0, 1)
+                        local closestPt  = pA + ab * t
+                        local distToLine = Vector2.new(closestPt.X - mp.Position.X, closestPt.Z - mp.Position.Z).Magnitude
+                        local lineReq    = isLethal and (lethalSafeDist - 5) or (isCapsule and 18 or ((Config.Pickup.SafeRadius or 30) - 4))
+                        if distToLine <= lineReq then
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- ==============================================================================
+-- [SECTION 4] NOCLIP CACHE, THICK COLLIDER HIDE FILTER & 1-LAYER ANALYZER
+-- ==============================================================================
+local function isColliderName(n)
+    return n == "NoClip" or n == "NoClip_Collider" or n == "CylinderCollider"
+end
+
+local function isFloorPart(p)
+    if not p or not p:IsA("BasePart") then return true end
+    local ln = p.Name:lower()
+    if ln:find("floor") or ln:find("ground") or ln:find("baseplate") or ln:find("carpet")
+       or ln:find("pedestal") or ln:find("stageouter") or ln:find("stageinner") or ln:find("stair") or ln:find("ramp") then
+        return true
+    end
+    local parent = p.Parent
+    while parent and parent ~= Workspace and parent.Name ~= "CurrentRoom" do
+        local pn = parent.Name:lower()
+        if pn == "floor" or pn:find("floor") or pn:find("ground") or pn:find("pedestal") or pn:find("stair") then
+            return true
+        end
+        if pn == "stage" and rootPart and p.Position.Y <= (rootPart.Position.Y + 0.5) then
+            return true
+        end
+        parent = parent.Parent
+    end
+    if p.Size.Y < 2.5 and p.Size.X > 25 and p.Size.Z > 25 and rootPart and p.Position.Y < (rootPart.Position.Y - 1.5) then
+        return true
+    end
+    return false
+end
+
+local function isWallOrBlockerName(n)
+    local ln = n:lower()
+    return n == "Wall" or n == "WindowWall" or n == "DoorWall" or n == "WallFiller"
+        or n == "InvisBlock" or n == "BaseMachine" or n == "Cutouts"
+        or n == "DandyCutout" or n == "Cutout_Dandy" or n == "AnimatorDesk_Large"
+        or ln:find("cutout") ~= nil
+end
+
+local function isValidThickHideCollider(col)
+    if not col or not col:IsA("BasePart") then return false end
+    if col.Name ~= "NoClip_Collider" and col.Name ~= "CylinderCollider" then return false end
+    if isFloorPart(col) then return false end
+
+    local room, map = Workspace:FindFirstChild("CurrentRoom"), getMap()
+    local parent, propModel = col.Parent, nil
+
+    while parent and parent ~= Workspace and parent ~= room and parent ~= map do
+        local pn = parent.Name:lower()
+        if pn:find("wall") or pn:find("window") or pn:find("door") or pn:find("railing")
+            or pn:find("fence") or pn:find("barrier") or pn:find("border") or pn:find("pillar")
+            or pn:find("carpet") or pn:find("rug") or pn:find("mat") or pn:find("floor")
+            or pn:find("ground") or pn:find("stage") or pn:find("pedestal") or pn:find("stair")
+            or pn:find("ramp") or pn:find("puddle") or pn:find("light") or pn:find("ceiling")
+            or pn:find("roof") or pn:find("cutout") or pn:find("sign") or pn:find("trigger") then
+            return false
+        end
+        if parent:IsA("Model") and pn ~= "freearea" and pn ~= "colliders" and pn ~= "props" then
+            propModel = propModel or parent
+        end
+        parent = parent.Parent
+    end
+
+    local wSize    = getWorldBoxSize(col)
+    local minHoriz = math.min(wSize.X, wSize.Z)
+    local maxHoriz = math.max(wSize.X, wSize.Z)
+
+    if minHoriz < (Config.Pickup.MinHideThickness or 3.5) or maxHoriz > 45 then return false end
+    if wSize.Y < 4.2 then return false end
+    if (maxHoriz / math.max(minHoriz, 0.1)) > 5.0 and minHoriz < 4.5 then return false end
+
+    local hasSolidVisualBlocker = false
+    if propModel then
+        for _, d in ipairs(propModel:GetDescendants()) do
+            if d:IsA("BasePart") and d ~= col and not isColliderName(d.Name) and not isFloorPart(d) and d.Transparency < 0.85 then
+                local dSz = getWorldBoxSize(d)
+                if dSz.Y >= 3.2 and math.max(dSz.X, dSz.Z) >= 2.0 then
+                    hasSolidVisualBlocker = true
+                    break
+                end
+            end
+        end
+    else
+        local ok, parts = pcall(function()
+            local ov = OverlapParams.new()
+            ov.FilterType = Enum.RaycastFilterType.Exclude
+            ov.FilterDescendantsInstances = { character, col }
+            return Workspace:GetPartBoundsInBox(col.CFrame, col.Size, ov)
+        end)
+        if ok and parts then
+            for _, d in ipairs(parts) do
+                if d:IsA("BasePart") and not isColliderName(d.Name) and not isFloorPart(d) and d.Transparency < 0.85 then
+                    local dSz = getWorldBoxSize(d)
+                    if dSz.Y >= 3.2 and math.max(dSz.X, dSz.Z) >= 2.0 then
+                        hasSolidVisualBlocker = true
+                        break
+                    end
+                end
+            end
+        end
+    end
+
+    return hasSolidVisualBlocker
+end
+
+local function updateColliderCaches(forceRebuild)
+    local room = Workspace:FindFirstChild("CurrentRoom")
+    local map  = getMap()
+    local now  = os.clock()
+
+    if not forceRebuild and map ~= nil and map == lastColliderScanRoom
+       and #cachedAllCols > 0 and cachedAllCols[1] and cachedAllCols[1].Parent ~= nil
+       and (now - lastColliderScanClock) < 2.5 then
+        return
+    end
+
+    lastColliderScanClock = now
+    lastColliderScanRoom  = map
+
+    local allC, hideC, noclipList = {}, {}, {}
+    local seenPart, seenNC        = {}, {}
+
+    local function addObstacle(p)
+        if p and p:IsA("BasePart") and not seenPart[p] and not isFloorPart(p) then
+            seenPart[p] = true
+            table.insert(allC, p)
+        end
+    end
+    local function addNoClip(p)
+        if p and p:IsA("BasePart") and not seenNC[p] and not isFloorPart(p) then
+            seenNC[p] = true
+            table.insert(noclipList, p)
+        end
+    end
+    local function addNoClipTree(obj)
+        if not obj or obj == room or obj == map then return end
+        if obj:IsA("BasePart") then addNoClip(obj) end
+        for _, child in ipairs(obj:GetDescendants()) do
+            if child:IsA("BasePart") then addNoClip(child) end
+        end
+    end
+
+    if room then
+        for _, v in ipairs(room:GetDescendants()) do
+            local vName = v.Name
+            if isColliderName(vName) then
+                if v:IsA("BasePart") then
+                    addObstacle(v)
+                    if isValidThickHideCollider(v) then table.insert(hideC, v) end
+                end
+                addNoClipTree(v)
+                local pObj = v.Parent
+                if pObj and pObj ~= room and pObj ~= map and (pObj:IsA("Model") or pObj:IsA("BasePart")) then
+                    addNoClipTree(pObj)
+                end
+            elseif isWallOrBlockerName(vName) then
+                addNoClipTree(v)
+                if vName == "WindowWall" then
+                    if v:IsA("BasePart") then
+                        addObstacle(v)
+                    else
+                        local bestPart, maxVol = nil, -1
+                        for _, d in ipairs(v:GetDescendants()) do
+                            if d:IsA("BasePart") and (d.Name == "Window" or d.Name == "Part") then
+                                local vol = d.Size.X * d.Size.Y * d.Size.Z
+                                if vol > maxVol then maxVol = vol; bestPart = d end
+                            end
+                        end
+                        if bestPart then addObstacle(bestPart) end
+                    end
+                end
+            end
+        end
+    end
+
+    cachedAllCols     = allC
+    cachedHideCols    = hideC
+    cachedNoClipParts = noclipList
+end
+
+local function applyNoClipState(enableNow)
+    if enableNow and Config.NoClip.Enable then
+        updateColliderCaches(false)
+        for _, p in ipairs(cachedNoClipParts) do
+            if p and p.Parent then
+                if originalCollideStates[p] == nil then originalCollideStates[p] = p.CanCollide end
+                p.CanCollide = false
+            end
+        end
+    else
+        for p, origState in pairs(originalCollideStates) do
+            if p and p.Parent then p.CanCollide = origState end
+        end
+        table.clear(originalCollideStates)
+    end
+end
+
+local function setTargetColliderPassable(targetCol, passable)
+    if passable and targetCol and targetCol.Parent then
+        forceCharNoClip = true
+        local room, map = Workspace:FindFirstChild("CurrentRoom"), getMap()
+        local function disablePart(p)
+            if p and p:IsA("BasePart") and not isFloorPart(p) then
+                if tempColliderStates[p] == nil then tempColliderStates[p] = p.CanCollide end
+                p.CanCollide = false
+            end
+        end
+        disablePart(targetCol)
+        local parentObj = targetCol.Parent
+        if parentObj and parentObj ~= room and parentObj ~= map then
+            if parentObj:IsA("BasePart") then disablePart(parentObj) end
+            for _, d in ipairs(parentObj:GetDescendants()) do disablePart(d) end
+        end
+        local ok, overlapping = pcall(function()
+            local ov = OverlapParams.new()
+            ov.FilterType = Enum.RaycastFilterType.Exclude
+            ov.FilterDescendantsInstances = { character }
+            local wSz = getWorldBoxSize(targetCol)
+            return Workspace:GetPartBoundsInBox(CFrame.new(targetCol.Position), wSz + Vector3.new(2.5, 1.0, 2.5), ov)
+        end)
+        if ok and overlapping then
+            for _, p in ipairs(overlapping) do disablePart(p) end
+        end
+    elseif not passable then
+        if not isMovingToItem and not isEmergencyHiding then forceCharNoClip = false end
+        for p, orig in pairs(tempColliderStates) do
+            if p and p.Parent then p.CanCollide = orig end
+        end
+        table.clear(tempColliderStates)
+    end
+end
+
+local function setFloorBelowPassable(originPos, passable)
+    if passable and originPos then
+        forceCharNoClip = true
+        local ok, parts = pcall(function()
+            local ov = OverlapParams.new()
+            ov.FilterType = Enum.RaycastFilterType.Exclude
+            ov.FilterDescendantsInstances = { character }
+            return Workspace:GetPartBoundsInBox(
+                CFrame.new(originPos.X, originPos.Y - 10, originPos.Z),
+                Vector3.new(12, 24, 12),
+                ov
+            )
+        end)
+        if ok and parts then
+            for _, p in ipairs(parts) do
+                if p and p:IsA("BasePart") then
+                    if tempFloorCollideStates[p] == nil then tempFloorCollideStates[p] = p.CanCollide end
+                    p.CanCollide = false
+                end
+            end
+        end
+    else
+        for p, orig in pairs(tempFloorCollideStates) do
+            if p and p.Parent then p.CanCollide = orig end
+        end
+        table.clear(tempFloorCollideStates)
+        if not isMovingToItem and not isEmergencyHiding then forceCharNoClip = false end
+    end
+end
+
+local function isPointInsideExpandedBox(pt, part, marginXZ, marginY)
+    if not part or not part:IsA("BasePart") then return false end
+    marginXZ, marginY = marginXZ or 0, marginY or marginXZ
+    local lPt = part.CFrame:PointToObjectSpace(pt)
+    return math.abs(lPt.X) <= (part.Size.X * 0.5 + marginXZ)
+       and math.abs(lPt.Y) <= (part.Size.Y * 0.5 + marginY)
+       and math.abs(lPt.Z) <= (part.Size.Z * 0.5 + marginXZ)
+end
+
+local function segmentIntersectsExpandedBox(posA, posB, part, padXZ, padY)
+    if not part or not part:IsA("BasePart") then return false, nil, nil end
+    padXZ, padY = padXZ or 1.4, padY or 1.8
+    local cf = part.CFrame
+    local lA, lB = cf:PointToObjectSpace(posA), cf:PointToObjectSpace(posB)
+    local d  = lB - lA
+    local hx, hy, hz = part.Size.X * 0.5 + padXZ, part.Size.Y * 0.5 + padY, part.Size.Z * 0.5 + padXZ
+    local tMin, tMax = 0.0, 1.0
+
+    local function clipAxis(a, da, h)
+        if math.abs(da) < 1e-6 then return math.abs(a) <= h end
+        local inv = 1.0 / da
+        local t1, t2 = (-h - a) * inv, (h - a) * inv
+        if t1 > t2 then t1, t2 = t2, t1 end
+        if t1 > tMin then tMin = t1 end
+        if t2 < tMax then tMax = t2 end
+        return tMin <= tMax
+    end
+
+    if not clipAxis(lA.X, d.X, hx) then return false, nil, nil end
+    if not clipAxis(lA.Y, d.Y, hy) then return false, nil, nil end
+    if not clipAxis(lA.Z, d.Z, hz) then return false, nil, nil end
+    return (tMin <= tMax), tMin, tMax
+end
+
+local function segmentHitsDangerousMonster(posA, posB, ignoreActiveMobs)
+    if not Config.Pickup.AvoidMonsters then return false end
+    local map = getMap()
+    local monstersFolder = map and map:FindFirstChild("Monsters")
+    if not monstersFolder then return false end
+    local looseRad  = Config.Pickup.LooseRadius or 10
+    local lethalRad = (Config.Pickup.LethalRadius or 60) * 0.75
+    local activeRad = (Config.Pickup.SafeRadius or 30) * 0.70
+
+    for _, m in ipairs(monstersFolder:GetChildren()) do
+        if m:IsA("Model") then
+            local isPassive = isLooseMonsterName(m.Name)
+            local isLethal  = isLethalMonsterName(m.Name)
+            if isPassive or isLethal or (not ignoreActiveMobs) then
+                local p = getMonsterPart(m)
+                if p then
+                    local ab    = posB - posA
+                    local lenSq = ab.X * ab.X + ab.Z * ab.Z
+                    local t     = (lenSq > 1e-4) and math.clamp(((p.Position.X - posA.X) * ab.X + (p.Position.Z - posA.Z) * ab.Z) / lenSq, 0, 1) or 0
+                    local closestPt = posA + ab * t
+                    local horizDist = Vector2.new(closestPt.X - p.Position.X, closestPt.Z - p.Position.Z).Magnitude
+                    local checkRad  = isLethal and lethalRad or (isPassive and looseRad or activeRad)
+                    local startDist = Vector2.new(posA.X - p.Position.X, posA.Z - p.Position.Z).Magnitude
+                    if horizDist <= checkRad and (isPassive or horizDist < startDist) then
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function getColliderGroupKey(col)
+    if not col then return nil end
+    local room, map = Workspace:FindFirstChild("CurrentRoom"), getMap()
+    local p = col.Parent
+    if p and p:IsA("Model") and p ~= room and p ~= map then return p end
+    return col
+end
+
+local function analyzeSegmentLayers(posA, posB, ignoredCol, padXZ, ignoreActiveMobs)
+    padXZ = padXZ or 1.35
+    if segmentHitsDangerousMonster(posA, posB, ignoreActiveMobs) then return false, 99, nil end
+
+    updateColliderCaches(false)
+    local ignoredGroup = getColliderGroupKey(ignoredCol)
+    local totalDist    = (posB - posA).Magnitude
+    local hitGroups, groupList = {}, {}
+    local minX, maxX = math.min(posA.X, posB.X) - 12.0, math.max(posA.X, posB.X) + 12.0
+    local minZ, maxZ = math.min(posA.Z, posB.Z) - 12.0, math.max(posA.Z, posB.Z) + 12.0
+
+    for _, col in ipairs(cachedAllCols) do
+        if col and col.Parent and col ~= ignoredCol then
+            local cPos = col.Position
+            if cPos.X >= minX and cPos.X <= maxX and cPos.Z >= minZ and cPos.Z <= maxZ then
+                local gKey = getColliderGroupKey(col)
+                if gKey ~= ignoredGroup then
+                    local hit, tMin, tMax = segmentIntersectsExpandedBox(posA, posB, col, padXZ, 1.6)
+                    if hit and tMin and tMax then
+                        local ex = hitGroups[gKey]
+                        if not ex then
+                            ex = { col = col, tMin = tMin, tMax = tMax }
+                            hitGroups[gKey] = ex
+                            table.insert(groupList, ex)
+                        else
+                            if tMin < ex.tMin then ex.tMin = tMin end
+                            if tMax > ex.tMax then ex.tMax = tMax end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if #groupList == 0 then
+        return true, 0, nil
+    elseif #groupList == 1 then
+        local g = groupList[1]
+        if ((g.tMax - g.tMin) * totalDist) <= 14.5 then
+            return true, 1, g.col
+        end
+        return false, 2, g.col
+    end
+    return false, #groupList, groupList[1].col
+end
+
+local function countCollidersHitBySegment(posA, posB, ignoredCol, padXZ)
+    local _, layerCount = analyzeSegmentLayers(posA, posB, ignoredCol, padXZ or 1.45, true)
+    return layerCount
+end
+
+local function isPointStrictlyOpenAir(pt, marginXZ)
+    marginXZ = marginXZ or 1.5
+    if isPointNearPassiveMonster(pt, Config.Pickup.LooseRadius or 10) or isNearLethalMonster(pt, -10) then
+        return false
+    end
+    updateColliderCaches(false)
+    for _, col in ipairs(cachedAllCols) do
+        if col and col.Parent and isPointInsideExpandedBox(pt, col, marginXZ, 1.6) then
+            return false
+        end
+    end
+    return true
+end
+
+local function findSafeExitPointOutsideCollider(fromPos, centerPos, targetCol)
+    local walkY   = getSafeWalkY(centerPos.Y)
+    local dir     = Vector3.new(fromPos.X - centerPos.X, 0, fromPos.Z - centerPos.Z)
+    local baseDir = (dir.Magnitude > 0.1) and dir.Unit or Vector3.new(1, 0, 0)
+    local perpDir = Vector3.new(-baseDir.Z, 0, baseDir.X)
+    local wSz     = getWorldBoxSize(targetCol)
+    local radius  = math.max(wSz.X, wSz.Z) * 0.5 + 3.6
+
+    local dirs = {
+        baseDir, perpDir, -perpDir, -baseDir,
+        (baseDir + perpDir).Unit, (baseDir - perpDir).Unit,
+        (-baseDir + perpDir).Unit, (-baseDir - perpDir).Unit,
+    }
+
+    local bestCandidate, bestMobDist = nil, -1
+    for _, d in ipairs(dirs) do
+        for extra = 0, 6, 3 do
+            local cand = Vector3.new(centerPos.X, walkY, centerPos.Z) + d * (radius + extra)
+            if isPointStrictlyOpenAir(cand, 1.6) and countCollidersHitBySegment(centerPos, cand, targetCol, 1.45) == 0 then
+                local mobDist = getMinDistanceToMonsters(cand)
+                if mobDist > bestMobDist then bestMobDist = mobDist; bestCandidate = cand end
+            end
+        end
+    end
+    return bestCandidate or Vector3.new(fromPos.X, walkY, fromPos.Z)
+end
+
+local function buildSmartOneLayerRoute(startPos, goalPos, allowedGoalCol, ignoreActiveMobs)
+    local walkY  = getSafeWalkY(startPos.Y)
+    local goalY  = getTargetStandingY(goalPos.Y, true)
+    local pStart = Vector3.new(startPos.X, walkY, startPos.Z)
+    local pGoal  = Vector3.new(goalPos.X, goalY, goalPos.Z)
+
+    local okDirect, _, hitCol = analyzeSegmentLayers(pStart, pGoal, allowedGoalCol, 1.35, ignoreActiveMobs)
+    if okDirect then return { pGoal }, true, hitCol end
+
+    local flatDir = Vector3.new(pGoal.X - pStart.X, 0, pGoal.Z - pStart.Z)
+    local uDir    = (flatDir.Magnitude > 0.1) and flatDir.Unit or Vector3.new(1, 0, 0)
+    local perp    = Vector3.new(-uDir.Z, 0, uDir.X)
+
+    local openNodes = {}
+    for _, clearance in ipairs({ 3.8, 2.0 }) do
+        if #openNodes >= 10 then break end
+        for _, frac in ipairs({ 0.5, 0.25, 0.75 }) do
+            if #openNodes >= 10 then break end
+            local basePt = pStart:Lerp(pGoal, frac)
+            for _, offsetDist in ipairs({ 8.0, 14.0, 21.0, 29.0 }) do
+                if #openNodes >= 10 then break end
+                for _, side in ipairs({ 1, -1 }) do
+                    local pt = Vector3.new(basePt.X, walkY, basePt.Z) + (perp * (offsetDist * side))
+                    if isPointStrictlyOpenAir(pt, clearance) then
+                        local isBad = false
+                        for _, badPos in ipairs(failedRollbackZones) do
+                            if (pt - badPos).Magnitude < 4.5 then isBad = true; break end
+                        end
+                        if not isBad then
+                            table.insert(openNodes, pt)
+                            if #openNodes >= 10 then break end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local startInfo, goalInfo = {}, {}
+    for idx, n in ipairs(openNodes) do
+        local ok1, l1, c1 = analyzeSegmentLayers(pStart, n, nil, 1.35, ignoreActiveMobs)
+        local ok2, l2, c2 = analyzeSegmentLayers(n, pGoal, allowedGoalCol, 1.35, ignoreActiveMobs)
+        startInfo[idx] = { ok = ok1, layers = l1, col = c1 }
+        goalInfo[idx]  = { ok = ok2, layers = l2, col = c2 }
+    end
+
+    for maxAllowed = 0, 1 do
+        local bestRoute, bestDist, bestCol = nil, math.huge, nil
+        for idx, n1 in ipairs(openNodes) do
+            local s, g = startInfo[idx], goalInfo[idx]
+            if s.ok and g.ok and (s.layers + g.layers) <= maxAllowed then
+                local d = (n1 - pStart).Magnitude + (pGoal - n1).Magnitude
+                if d < bestDist then
+                    bestDist, bestRoute, bestCol = d, { n1, pGoal }, (s.col or g.col)
+                end
+            end
+        end
+        if bestRoute then return bestRoute, true, bestCol end
+    end
+
+    return { pGoal }, false, nil
+end
+
+local function getNearestSafeColliderRoute(startPos, excludedCol, minMonsterClearance, requireOppositeDir)
+    updateColliderCaches(false)
+    local walkY      = getSafeWalkY(startPos.Y)
+    local cleanStart = Vector3.new(startPos.X, walkY, startPos.Z)
+    local now        = os.clock()
+
+    if #cachedHideCols == 0 then
+        return { waypoints = { cleanStart }, targetCol = nil, centerPos = cleanStart, exitPos = cleanStart }
+    end
+
+    local nearestMobPos = getClosestActiveMonsterPos(cleanStart)
+    local toMobVec      = nearestMobPos and Vector3.new(nearestMobPos.X - cleanStart.X, 0, nearestMobPos.Z - cleanStart.Z) or nil
+    local toMobUnit     = (toMobVec and toMobVec.Magnitude > 0.5) and toMobVec.Unit or nil
+
+    local preCandidates = {}
+    local safeThreshold = minMonsterClearance or math.max(Config.Pickup.SafeRadius or 30, 18.0)
+
+    for _, col in ipairs(cachedHideCols) do
+        local compUntil = compromisedHideCols[col] or 0
+        if col and col.Parent and col ~= excludedCol and now >= compUntil then
+            local wSz     = getWorldBoxSize(col)
+            local topY    = col.Position.Y + (wSz.Y * 0.5)
+            local bottomY = col.Position.Y - (wSz.Y * 0.5)
+            if topY >= (walkY + 1.8) and bottomY <= (walkY + 2.5) then
+                local center      = Vector3.new(col.Position.X, walkY, col.Position.Z)
+                local distToMe    = (center - cleanStart).Magnitude
+                local monsterDist = getMinDistanceToMonsters(center)
+                local safeLethal  = not isNearLethalMonster(center, -10)
+
+                local isOpposite = true
+                if toMobUnit and distToMe > 1.0 then
+                    local toColUnit = Vector3.new(center.X - cleanStart.X, 0, center.Z - cleanStart.Z).Unit
+                    isOpposite = (toColUnit:Dot(toMobUnit) <= 0.10)
+                end
+
+                if not requireOppositeDir or isOpposite or monsterDist >= 32 then
+                    table.insert(preCandidates, {
+                        col         = col,
+                        centerPos   = center,
+                        dist        = distToMe,
+                        mobDist     = monsterDist,
+                        isOpposite  = isOpposite,
+                        SafeFromMob = (monsterDist > safeThreshold) and safeLethal,
+                    })
+                end
+            end
+        end
+    end
+
+    if #preCandidates == 0 and requireOppositeDir then
+        return getNearestSafeColliderRoute(startPos, excludedCol, minMonsterClearance, false)
+    elseif #preCandidates == 0 then
+        return { waypoints = { cleanStart }, targetCol = nil, centerPos = cleanStart, exitPos = cleanStart }
+    end
+
+    table.sort(preCandidates, function(a, b)
+        if a.SafeFromMob ~= b.SafeFromMob then return a.SafeFromMob end
+        if a.isOpposite ~= b.isOpposite then return a.isOpposite end
+        return a.dist < b.dist
+    end)
+
+    local best   = preCandidates[1]
+    local exitPt = findSafeExitPointOutsideCollider(cleanStart, best.centerPos, best.col)
+    return { waypoints = { best.centerPos }, targetCol = best.col, centerPos = best.centerPos, exitPos = exitPt }
+end
+
+-- ==============================================================================
+-- [SECTION 5] MOVEMENT ENGINE, PANIC RETURN TO LIFT & TOTAL SLEEP RELEASE
+-- ==============================================================================
+local teleportTween
+local pathfindTween
+local performColliderHide
+local executeHybridYTeleport
+local clearSafeRadiusVisual
+
+local function ensureElevatorSafetyFloor(elevCF)
+    if not elevCF then return end
+    if not elevSafetyFloorPart or not elevSafetyFloorPart.Parent then
+        elevSafetyFloorPart              = Instance.new("Part")
+        elevSafetyFloorPart.Name         = "_SP_ElevSafetyFloorLock"
+        elevSafetyFloorPart.Size         = Vector3.new(26, 2.0, 26)
+        elevSafetyFloorPart.Anchored     = true
+        elevSafetyFloorPart.CanCollide   = true
+        elevSafetyFloorPart.Transparency = 1
+        elevSafetyFloorPart.Parent       = Workspace
+    end
+    elevSafetyFloorPart.CFrame = CFrame.new(elevCF.Position.X, elevCF.Position.Y - 4.0, elevCF.Position.Z)
+end
+
+local function clearAllServerSyncedHolds()
+    for _, c in ipairs(activeHoldConns) do pcall(function() c:Disconnect() end) end
+    table.clear(activeHoldConns)
+end
+
+-- Melepaskan 100% kontrol karakter (keepColliderPassable = true agar tidak terpental keluar dari Safe Box saat SLEEP)
+local function releaseControlToPlayer(keepColliderPassable)
+    isMovingToItem        = false
+    isEmergencyHiding     = false
+    isPathfinding         = false
+    isDoingFreefallBypass = false
+    forceCharNoClip       = false
+    walkSimToken          = walkSimToken + 1
+    pcall(function() RunService:UnbindFromRenderStep(WALKSIM_BIND_NAME) end)
+    if activeTween then pcall(function() activeTween:Cancel() end); activeTween = nil end
+    clearAllServerSyncedHolds()
+    if not keepColliderPassable then
+        setTargetColliderPassable(nil, false)
+    end
+    setFloorBelowPassable(nil, false)
+    applyNoClipState(false)
+    restoreOriginalWalkSpeed()
+    restoreNormalGravity()
+    if rootPart then
+        rootPart.Anchored = false
+        local hum = character and character:FindFirstChildOfClass("Humanoid")
+        if hum and hum.Parent then
+            hum:Move(Vector3.zero, false)
+        end
+    end
+end
+
+local function getSafeFloorPlatOffset()
+    local hum      = character and character:FindFirstChildOfClass("Humanoid")
+    local hip      = (hum and hum.HipHeight and hum.HipHeight >= 0.5) and hum.HipHeight or 2.0
+    local halfRoot = (rootPart and rootPart.Size.Y or 2.0) * 0.5
+    return hip + halfRoot + 0.65
+end
+
+local function startServerSyncedHold(getTargetPosFn)
+    clearAllServerSyncedHolds()
+    if rootPart then rootPart.Anchored = false end
+    restoreNormalGravity()
+    local humInit = character and character:FindFirstChildOfClass("Humanoid")
+    if humInit and humInit.Parent then
+        humInit.PlatformStand = false
+        if humInit:GetState() == Enum.HumanoidStateType.Freefall then
+            humInit:ChangeState(Enum.HumanoidStateType.Running)
+        end
+    end
+
+    local tickCounter = 0
+    local conn
+    conn = RunService.Heartbeat:Connect(function()
+        if not rootPart or abortMovement or not isPickupEnabled or isExtractingMachine() or isPanicDeadlineReached() then
+            if conn then
+                conn:Disconnect()
+                local idx = table.find(activeHoldConns, conn)
+                if idx then table.remove(activeHoldConns, idx) end
+            end
+            return
+        end
+        local holdPos = getTargetPosFn()
+        if not holdPos then return end
+        local flatDist = Vector2.new(rootPart.Position.X - holdPos.X, rootPart.Position.Z - holdPos.Z).Magnitude
+        if flatDist <= 3.8 then
+            tickCounter = tickCounter + 1
+            local jX = (tickCounter % 2 == 0) and 0.03 or -0.03
+            local jZ = (tickCounter % 4 < 2) and 0.03 or -0.03
+            local curY    = rootPart.Position.Y
+            local targetY = (math.abs(curY - holdPos.Y) <= 1.2) and curY or holdPos.Y
+            local velY    = rootPart.AssemblyLinearVelocity.Y
+            rootPart.AssemblyLinearVelocity  = Vector3.new(0, math.clamp(velY, -12, 0), 0)
+            rootPart.AssemblyAngularVelocity = Vector3.zero
+            rootPart.CFrame = CFrame.new(holdPos.X + jX, targetY, holdPos.Z + jZ) * rootPart.CFrame.Rotation
+        end
+    end)
+    table.insert(activeHoldConns, conn)
+    return conn
+end
+
+local function recordFailedRollbackZone(pos)
+    if not pos then return end
+    for _, p in ipairs(failedRollbackZones) do
+        if (p - pos).Magnitude < 4.0 then return end
+    end
+    table.insert(failedRollbackZones, pos)
+    if #failedRollbackZones > 12 then table.remove(failedRollbackZones, 1) end
+end
+
+local function teleportplr(cf, keepZeroGravity)
+    if not rootPart then return end
+    Workspace.Gravity = 0
+    rootPart.AssemblyLinearVelocity  = Vector3.zero
+    rootPart.AssemblyAngularVelocity = Vector3.zero
+    rootPart.CFrame = cf
+    if character then character:PivotTo(cf) end
+    if not keepZeroGravity and not isPathfinding and not isEmergencyHiding then
+        restoreNormalGravity()
+    end
+end
+
+-- [PANIC TIME WAJIB]: 1x teleport ke tengah Real Elevator — TIDAK BOLEH GAGAL (retry sampai terverifikasi di dalam kabin!)
+local function executePanicAbortAndReturnToElevator()
+    local curMap = getMap()
+    releaseControlToPlayer()
+
+    if isCurrentlyInsideElevator() then
+        if curMap then floorAbortedByPanicMap = curMap end
+        hasEnteredElevatorThisFloor = true
+        if clearSafeRadiusVisual then clearSafeRadiusVisual() end
+        setUIStatus("PANIC: DI LIFT (SLEEP)")
+        return true
+    end
+
+    if not Config.ElevatorSafety.ReturnToElevatorOnAbort or hasEnteredElevatorThisFloor then
+        if curMap then floorAbortedByPanicMap = curMap end
+        if clearSafeRadiusVisual then clearSafeRadiusVisual() end
+        setUIStatus("PANIC ABORT (SLEEP)")
+        return true
+    end
+
+    local elevCF = getRealElevatorCFrame()
+    if not elevCF or not rootPart then
+        return false
+    end
+
+    setUIStatus("WAJIB PULANG KE LIFT!")
+    print(string.format("[PANIC WAJIB <= %ds] Memastikan 1x teleport masuk ke tengah Real Elevator...", Config.ElevatorSafety.PanicAbortSeconds or 10))
+
+    ensureElevatorSafetyFloor(elevCF)
+
+    -- Pastikan lantai lift solid & DoorHitbox tembus
+    local elevatorsFolder = Workspace:FindFirstChild("Elevators")
+    if elevatorsFolder then
+        for _, el in ipairs(elevatorsFolder:GetChildren()) do
+            local dh = el:FindFirstChild("DoorHitbox", true)
+            if dh and dh:IsA("BasePart") then dh.CanCollide = false end
+            for _, part in ipairs(el:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    local ln = part.Name:lower()
+                    local isDoor = ln:find("door") or ln:find("gate") or ln:find("invis")
+                    if isFloorPart(part) or (not isDoor and part.Position.Y < (elevCF.Position.Y - 1.0)) then
+                        part.CanCollide = true
+                    end
+                end
+            end
+        end
+    end
+
+    local function stabilizeInLift()
+        if not rootPart then return end
+        restoreNormalGravity()
+        rootPart.AssemblyLinearVelocity  = Vector3.zero
+        rootPart.AssemblyAngularVelocity = Vector3.zero
+        local hum = character and character:FindFirstChildOfClass("Humanoid")
+        if hum and hum.Parent then
+            hum.PlatformStand = false
+            hum:ChangeState(Enum.HumanoidStateType.Running)
+        end
+    end
+
+    local function isVerifiedInCabin()
+        character = player.Character
+        rootPart  = character and character:FindFirstChild("HumanoidRootPart")
+        if not rootPart then return false end
+        local flatD = Vector2.new(rootPart.Position.X - elevCF.Position.X, rootPart.Position.Z - elevCF.Position.Z).Magnitude
+        local yD    = math.abs(rootPart.Position.Y - elevCF.Position.Y)
+        return (flatD <= 7.0 and yD <= 8.0)
+    end
+
+    -- Eskalasi berulang sampai 100% terverifikasi di dalam kabin Real Elevator (tidak boleh gagal!)
+    local landedInLift = false
+    local attempt      = 0
+
+    while not landedInLift
+          and isInstanceAlive()
+          and isPickupEnabled
+          and not abortMovement
+          and isFloorInProgress()
+          and not isVotingOrDoorsTransitionActive()
+          and (getMap() == curMap) do
+
+        attempt = attempt + 1
+        if isVerifiedInCabin() then
+            landedInLift = true
+            break
+        end
+
+        -- 1. Percobaan #1 (dan tiap kelipatan 5): Instant Snap 0.20s + verifikasi anti-rollback
+        if attempt == 1 or (attempt % 5 == 0) then
+            local snapConn = RunService.Heartbeat:Connect(function()
+                if rootPart and not abortMovement then
+                    rootPart.AssemblyLinearVelocity  = Vector3.zero
+                    rootPart.AssemblyAngularVelocity = Vector3.zero
+                    rootPart.CFrame = elevCF
+                end
+            end)
+            task.wait(0.20)
+            if snapConn then snapConn:Disconnect() end
+            teleportplr(elevCF, false)
+            stabilizeInLift()
+            task.wait(0.28)
+
+            if isVerifiedInCabin() then
+                landedInLift = true
+                break
+            end
+        end
+
+        if not isFloorInProgress() or isVotingOrDoorsTransitionActive() or abortMovement or not isPickupEnabled then
+            break
+        end
+
+        -- 2. Metode Utama Wajib Tembus Anti-Cheat: Freefall Bypass dengan Adaptive Backoff (0 -> 1 -> 2)
+        local backoff = (attempt - 1) % 3
+        print(string.format("[PANIC WAJIB #%d] Menembak Freefall Bypass ke Real Elevator (Backoff: %d)...", attempt, backoff))
+        executeHybridYTeleport(elevCF, nil, backoff, true, true)
+        teleportplr(elevCF, false)
+        stabilizeInLift()
+        task.wait(0.28)
+
+        if isVerifiedInCabin() then
+            landedInLift = true
+            break
+        end
+
+        -- 3. Fallback Darurat setiap 3x gagal berturut-turut: Dual-Speed WalkSim langsung ke titik Lift
+        if (attempt % 3 == 0) and rootPart and not abortMovement and isPickupEnabled then
+            print(string.format("[PANIC WAJIB #%d] Fallback Dual-Speed WalkSim menuju Real Elevator...", attempt))
+            teleportTween(elevCF, Config.Pickup.TweenSpeed, true, nil, true)
+            stabilizeInLift()
+            task.wait(0.20)
+            if isVerifiedInCabin() then
+                landedInLift = true
+                break
+            end
+        end
+
+        task.wait(0.10)
+    end
+
+    if landedInLift or not isFloorInProgress() or isVotingOrDoorsTransitionActive() then
+        if curMap then floorAbortedByPanicMap = curMap end
+        hasEnteredElevatorThisFloor = true
+    end
+
+    releaseControlToPlayer()
+    if clearSafeRadiusVisual then clearSafeRadiusVisual() end
+    setUIStatus(landedInLift and "PANIC: DI LIFT (1X OK)" or "PANIC ABORT (SLEEP)")
+    if landedInLift then
+        print("[PANIC WAJIB] ✔ Terverifikasi 100% di tengah Real Elevator (1x TP selesai, bebas gerak & tidur sampai next floor)!")
+    end
+    return landedInLift
+end
+
+-- Dual-Speed WalkSim (3.50 ruang terbuka / otomatis rem ke 1.05 saat dekat collider)
+teleportTween = function(cf, speed, ignoreThreat, customCancelFn, allowDuringPanic)
+    if not rootPart or not character then return true end
+    local hum = character:FindFirstChildOfClass("Humanoid")
+    rootPart.Anchored = false
+
+    local targetPos = cf.Position
+    setFloorBelowPassable(nil, false)
+    if rootPart.Position.Y < (targetPos.Y - 2.2) then
+        teleportplr(CFrame.new(rootPart.Position.X, targetPos.Y, rootPart.Position.Z), false)
+        if hum and hum.Parent then hum:ChangeState(Enum.HumanoidStateType.Running) end
+        task.wait(0.03)
+    end
+
+    local startPos     = rootPart.Position
+    local verticalDiff = math.abs(targetPos.Y - startPos.Y)
+    local baseSpd      = player:GetAttribute("KM_MAX_PLAYER_SPEED") or 27.5
+
+    if hum and hum.WalkSpeed > 0 and hum.WalkSpeed <= (baseSpd + 5) then
+        savedOrigWalkSpeed = hum.WalkSpeed
+    elseif not savedOrigWalkSpeed then
+        savedOrigWalkSpeed = 16
+    end
+    local origWalk   = savedOrigWalkSpeed
+    local openMult   = speed or Config.Pickup.TweenSpeed or 3.50
+    local noclipMult = Config.Pickup.NoClipTweenSpeed or 1.05
+
+    local _, segLayers   = analyzeSegmentLayers(startPos, targetPos, nil, 1.8, ignoreThreat)
+    local isVerticalMove = (verticalDiff > 1.8)
+    local moveSpd        = baseSpd * ((isVerticalMove and segLayers > 0) and math.min(openMult, noclipMult) or openMult)
+    local cancelled      = false
+
+    local sensorParams = OverlapParams.new()
+    sensorParams.FilterType = Enum.RaycastFilterType.Exclude
+    sensorParams.FilterDescendantsInstances = { character }
+
+    local function isTouchingOrApproachingObstacle(curPos, dirUnit)
+        local behindPos = curPos - (dirUnit * 2.5)
+        local midAhead  = curPos + (dirUnit * 3.0)
+        local farAhead  = curPos + (dirUnit * 5.8)
+
+        for _, col in ipairs(cachedAllCols) do
+            if col and col.Parent then
+                if isPointInsideExpandedBox(curPos, col, 4.2, 2.5)
+                    or isPointInsideExpandedBox(behindPos, col, 3.2, 2.5)
+                    or isPointInsideExpandedBox(midAhead, col, 4.2, 2.5)
+                    or isPointInsideExpandedBox(farAhead, col, 3.8, 2.5) then
+                    return true
+                end
+            end
+        end
+
+        local ok, parts = pcall(function()
+            return Workspace:GetPartBoundsInBox(CFrame.new(curPos + (dirUnit * 2.2)), Vector3.new(7.2, 3.0, 7.2), sensorParams)
+        end)
+        if ok and parts then
+            for _, p in ipairs(parts) do
+                if p and p:IsA("BasePart") and not isFloorPart(p) then
+                    local pn = p.Name
+                    if (pn ~= "_PFVirtualBlocker" and p.Transparency < 0.98) or isColliderName(pn) or pn == "InvisBlock" then
+                        return true
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    forceCharNoClip = true
+    applyNoClipState(true)
+
+    if not isVerticalMove and hum then
+        restoreNormalGravity()
+        hum.PlatformStand = false
+        hum.Sit           = false
+        if hum:GetState() == Enum.HumanoidStateType.Freefall or hum:GetState() == Enum.HumanoidStateType.None then
+            hum:ChangeState(Enum.HumanoidStateType.Running)
+        end
+
+        walkSimToken      = walkSimToken + 1
+        local myWalkToken = walkSimToken
+        local currentDir  = Vector3.zero
+        pcall(function() RunService:UnbindFromRenderStep(WALKSIM_BIND_NAME) end)
+
+        RunService:BindToRenderStep(WALKSIM_BIND_NAME, Enum.RenderPriority.Character.Value + 10, function()
+            if walkSimToken == myWalkToken and rootPart and hum and hum.Parent and currentDir.Magnitude > 0.01 then
+                hum.WalkSpeed = moveSpd
+                hum:Move(currentDir, false)
+            end
+        end)
+
+        local totalDist          = Vector2.new(targetPos.X - startPos.X, targetPos.Z - startPos.Z).Magnitude
+        local minSpdEst          = baseSpd * math.min(openMult, noclipMult)
+        local timeoutClock       = os.clock() + math.max((totalDist / math.max(minSpdEst, 5)) * 3.0, 4.0)
+        local lastPos            = rootPart.Position
+        local stuckTimer         = 0
+        local lastObstacleClock  = 0
+        local lastSensorCheck    = 0
+        local lastCancelCheck    = 0
+        local cachedNearObstacle = false
+
+        while rootPart and hum and hum.Parent and os.clock() < timeoutClock and isPickupEnabled and walkSimToken == myWalkToken do
+            if abortMovement or isExtractingMachine() or ((not allowDuringPanic) and isPanicDeadlineReached()) or (not ignoreThreat and isThreatened()) then
+                cancelled = true
+                break
+            end
+
+            local nowCheck = os.clock()
+            if customCancelFn and (nowCheck - lastCancelCheck) >= 0.05 then
+                lastCancelCheck = nowCheck
+                if customCancelFn() then
+                    cancelled = true
+                    break
+                end
+            end
+
+            local curPos   = rootPart.Position
+            local flatDiff = Vector3.new(targetPos.X - curPos.X, 0, targetPos.Z - curPos.Z)
+            local dist     = flatDiff.Magnitude
+            if dist <= 1.6 then break end
+
+            currentDir = flatDiff.Unit
+
+            local now = os.clock()
+            if (now - lastSensorCheck) >= 0.07 then
+                lastSensorCheck    = now
+                cachedNearObstacle = isTouchingOrApproachingObstacle(curPos, currentDir)
+                if cachedNearObstacle then lastObstacleClock = now end
+            end
+
+            if cachedNearObstacle or (now - lastObstacleClock) < 0.28 or dist <= 4.5 then
+                moveSpd = baseSpd * noclipMult
+            else
+                moveSpd = baseSpd * openMult
+            end
+
+            hum.WalkSpeed = moveSpd
+            hum:Move(currentDir, false)
+
+            local dt = RunService.Heartbeat:Wait()
+            if not rootPart then break end
+
+            if (rootPart.Position - lastPos).Magnitude < 0.08 then
+                stuckTimer = stuckTimer + dt
+                if stuckTimer > 0.25 then
+                    applyNoClipState(true)
+                    stuckTimer = 0
+                end
+            else
+                stuckTimer = 0
+                lastPos = rootPart.Position
+            end
+        end
+
+        currentDir = Vector3.zero
+        if walkSimToken == myWalkToken then
+            pcall(function() RunService:UnbindFromRenderStep(WALKSIM_BIND_NAME) end)
+            if hum and hum.Parent then
+                hum:Move(Vector3.zero, false)
+                hum.WalkSpeed = origWalk
+            end
+        end
+    else
+        Workspace.Gravity = 0
+        local dist = (startPos - targetPos).Magnitude
+        local dur  = math.max(dist / math.max(moveSpd, 1), 0.001)
+        local tw   = TweenService:Create(rootPart, TweenInfo.new(dur, Enum.EasingStyle.Linear), { CFrame = cf })
+        activeTween = tw
+        tw:Play()
+
+        local done = false
+        tw.Completed:Connect(function(st) if st == Enum.PlaybackState.Completed then done = true end end)
+
+        while not done and isPickupEnabled do
+            if abortMovement or isExtractingMachine() or ((not allowDuringPanic) and isPanicDeadlineReached()) or (not ignoreThreat and isThreatened()) or (customCancelFn and customCancelFn()) then
+                tw:Cancel()
+                cancelled = true
+                break
+            end
+            task.wait(0.015)
+        end
+
+        if not cancelled and rootPart and (rootPart.Position - targetPos).Magnitude <= 4.0 then
+            rootPart.CFrame = cf
+        end
+        if rootPart then rootPart.AssemblyLinearVelocity = Vector3.zero end
+        if activeTween == tw then activeTween = nil end
+    end
+
+    if not isPathfinding and not isEmergencyHiding then restoreNormalGravity() end
+    return cancelled
+end
+
+-- Under-Floor Semicircle Arc (Meluncur di bawah lantai ke tengah Thick Collider aman)
+local function executeUnderFloorArcMove(targetPos, targetCol)
+    if not rootPart or not character or not targetPos then return false end
+    local hum = character:FindFirstChildOfClass("Humanoid")
+    if not hum then return false end
+
+    local surfaceY = getSafeWalkY(rootPart.Position.Y)
+    local startPos = Vector3.new(rootPart.Position.X, surfaceY, rootPart.Position.Z)
+    local destY    = getTargetStandingY(targetPos.Y, true)
+    local destPos  = Vector3.new(targetPos.X, destY, targetPos.Z)
+
+    local flatDist = Vector2.new(destPos.X - startPos.X, destPos.Z - startPos.Z).Magnitude
+    local depth    = math.clamp(Config.Pickup.HideArcDepth or 8.5, 6.0, 12.0)
+    local baseSpd  = player:GetAttribute("KM_MAX_PLAYER_SPEED") or 27.5
+    local moveSpd  = math.max(baseSpd * (Config.Pickup.HideArcSpeed or 1.65), 22)
+
+    local arcLen = math.sqrt((flatDist * flatDist) + ((2.0 * depth) * (2.0 * depth)))
+    local dur    = math.clamp(arcLen / moveSpd, 0.20, 1.35)
+
+    isDoingFreefallBypass = true
+    forceCharNoClip       = true
+    rootPart.Anchored     = false
+    hum.PlatformStand     = false
+    hum.Sit               = false
+    Workspace.Gravity     = 0
+
+    setFloorBelowPassable(startPos, true)
+    setTargetColliderPassable(targetCol, true)
+
+    local startClock, lastFloorScan, restoredSurface, aborted = os.clock(), 0, false, false
+
+    while isPickupEnabled and isInstanceAlive() and rootPart and hum and hum.Parent do
+        if abortMovement or isExtractingMachine() or isPanicDeadlineReached() then
+            aborted = true
+            break
+        end
+
+        local t      = math.clamp((os.clock() - startClock) / dur, 0, 1)
+        local bx     = startPos.X + (destPos.X - startPos.X) * t
+        local by     = startPos.Y + (destPos.Y - startPos.Y) * t
+        local bz     = startPos.Z + (destPos.Z - startPos.Z) * t
+        local dipY   = math.sin(t * math.pi) * depth
+        local curPos = Vector3.new(bx, by - dipY, bz)
+
+        local vx = (destPos.X - startPos.X) / dur
+        local vz = (destPos.Z - startPos.Z) / dur
+        local vy = ((destPos.Y - startPos.Y) - (math.pi * depth * math.cos(t * math.pi))) / dur
+
+        if t < 0.86 then
+            local now = os.clock()
+            if (now - lastFloorScan) >= 0.04 then
+                lastFloorScan = now
+                setFloorBelowPassable(curPos, true)
+            end
+            if hum:GetState() ~= Enum.HumanoidStateType.Freefall then
+                hum:ChangeState(Enum.HumanoidStateType.Freefall)
+            end
+        elseif not restoredSurface then
+            restoredSurface = true
+            setFloorBelowPassable(nil, false)
+            setTargetColliderPassable(targetCol, true)
+        end
+
+        rootPart.AssemblyLinearVelocity  = Vector3.new(vx, vy, vz)
+        rootPart.AssemblyAngularVelocity = Vector3.zero
+        rootPart.CFrame                  = CFrame.new(curPos)
+
+        if t >= 1 then break end
+        RunService.Heartbeat:Wait()
+    end
+
+    setFloorBelowPassable(nil, false)
+    setTargetColliderPassable(targetCol, true)
+
+    if rootPart then
+        rootPart.AssemblyLinearVelocity  = Vector3.zero
+        rootPart.AssemblyAngularVelocity = Vector3.zero
+        if not aborted then
+            rootPart.CFrame = CFrame.new(destPos)
+            if character then character:PivotTo(CFrame.new(destPos)) end
+        elseif rootPart.Position.Y < (surfaceY - 2.0) then
+            teleportplr(CFrame.new(startPos), false)
+        end
+    end
+
+    if not isEmergencyHiding then restoreNormalGravity() end
+    if hum and hum.Parent then
+        hum:ChangeState(Enum.HumanoidStateType.Landed)
+        hum:ChangeState(Enum.HumanoidStateType.Running)
+    end
+
+    isDoingFreefallBypass = false
+    task.wait(0.08)
+
+    if aborted or not rootPart then return false end
+    return Vector2.new(rootPart.Position.X - destPos.X, rootPart.Position.Z - destPos.Z).Magnitude <= 4.5
+end
+
+-- Auto-Hide darurat ke tengah Thick Collider saat ter-spot / monster masuk SafeRadius
+performColliderHide = function(reasonText)
+    if isEmergencyHiding or not rootPart or not Config.Pickup.AutoHideOnThreat or isExtractingMachine() or isPanicDeadlineReached() then
+        return false
+    end
+
+    isEmergencyHiding = true
+    local preHidePos  = rootPart.Position
+    setUIStatus("HIDE MONSTER!")
+    print("[SIMPLE PICKUP v3 - AUTO HIDE] " .. (reasonText or "Bahaya Monster!") .. " Mengungsi ke Thick Collider...")
+
+    clearAllServerSyncedHolds()
+    rootPart.Anchored = false
+    rootPart.AssemblyLinearVelocity = Vector3.zero
+
+    local hideRoute = getNearestSafeColliderRoute(clampPositionAboveFloor(rootPart.Position), nil, nil, true)
+    local targetCol = hideRoute and hideRoute.targetCol
+    local centerPos = hideRoute and hideRoute.centerPos
+
+    if not targetCol or not centerPos then
+        isEmergencyHiding = false
+        restoreNormalGravity()
+        return false
+    end
+
+    setTargetColliderPassable(targetCol, true)
+    local flatDistToBox = Vector2.new(rootPart.Position.X - centerPos.X, rootPart.Position.Z - centerPos.Z).Magnitude
+
+    local landed = false
+    if Config.Pickup.UseUnderFloorArcHide and flatDistToBox <= 42.0 then
+        landed = executeUnderFloorArcMove(centerPos, targetCol)
+    elseif Config.Pickup.FreefallBypass and flatDistToBox > 42.0 then
+        landed = executeHybridYTeleport(CFrame.new(centerPos), nil, 0, true, false)
+    end
+
+    if not landed and rootPart and not abortMovement and isPickupEnabled and not isExtractingMachine() and not isPanicDeadlineReached() then
+        teleportTween(CFrame.new(centerPos), math.max(Config.Pickup.NoClipTweenSpeed or 1.05, 1.35), true)
+    end
+
+    if rootPart and Vector2.new(rootPart.Position.X - centerPos.X, rootPart.Position.Z - centerPos.Z).Magnitude <= 4.2 then
+        rootPart.CFrame = CFrame.new(centerPos)
+    end
+
+    local hidePlat = Instance.new("Part")
+    hidePlat.Size, hidePlat.Anchored, hidePlat.CanCollide, hidePlat.Transparency = Vector3.new(10, 1, 10), true, true, 1
+    hidePlat.CFrame, hidePlat.Parent = CFrame.new(centerPos.X, centerPos.Y - getSafeFloorPlatOffset(), centerPos.Z), Workspace
+
+    local syncConn          = startServerSyncedHold(function() return centerPos end)
+    local innerCircleRadius = Config.Pickup.LooseRadius or 10
+
+    local function handleHideTick()
+        if not rootPart then return end
+        local desync = Vector2.new(rootPart.Position.X - centerPos.X, rootPart.Position.Z - centerPos.Z).Magnitude
+        if desync > 4.2 then
+            if syncConn then syncConn:Disconnect(); syncConn = nil end
+            clearAllServerSyncedHolds()
+            setTargetColliderPassable(targetCol, true)
+            teleportTween(CFrame.new(centerPos), math.max(Config.Pickup.NoClipTweenSpeed or 1.05, 1.15), true)
+            syncConn = startServerSyncedHold(function() return centerPos end)
+        elseif getMinDistanceToMonsters(rootPart.Position) <= innerCircleRadius then
+            compromisedHideCols[targetCol] = os.clock() + 15.0
+            local newRoute = getNearestSafeColliderRoute(rootPart.Position, targetCol, 24.0, true)
+            if newRoute and newRoute.targetCol and newRoute.centerPos and (newRoute.centerPos - centerPos).Magnitude > 6.0 then
+                if syncConn then syncConn:Disconnect(); syncConn = nil end
+                clearAllServerSyncedHolds()
+                targetCol, hideRoute, centerPos = newRoute.targetCol, newRoute, newRoute.centerPos
+                setTargetColliderPassable(targetCol, true)
+                if not executeUnderFloorArcMove(centerPos, targetCol) then
+                    teleportTween(CFrame.new(centerPos), Config.Pickup.HideEnterSpeed or 3.50, true)
+                end
+                if hidePlat and hidePlat.Parent then
+                    hidePlat.CFrame = CFrame.new(centerPos.X, centerPos.Y - getSafeFloorPlatOffset(), centerPos.Z)
+                end
+                syncConn = startServerSyncedHold(function() return centerPos end)
+            end
+        end
+    end
+
+    while isThreatened() and not abortMovement and isPickupEnabled and not isExtractingMachine() and not isPanicDeadlineReached() do
+        handleHideTick()
+        task.wait(0.18)
+    end
+
+    local safeDelay  = Config.Pickup.ResumeSafeDelay or 3.5
+    local clearStart = os.clock()
+    while (os.clock() - clearStart) < safeDelay and not abortMovement and isPickupEnabled and not isExtractingMachine() and not isPanicDeadlineReached() do
+        handleHideTick()
+        if isThreatened() then clearStart = os.clock() end
+        task.wait(0.18)
+    end
+
+    if syncConn then syncConn:Disconnect() end
+    clearAllServerSyncedHolds()
+    if hidePlat and hidePlat.Parent then hidePlat:Destroy() end
+    if rootPart then rootPart.Anchored = false end
+
+    if not abortMovement and isPickupEnabled and not isExtractingMachine() and not isPanicDeadlineReached() then
+        local exitPt = findSafeExitPointOutsideCollider(preHidePos, centerPos, targetCol)
+        if exitPt then
+            teleportTween(CFrame.new(exitPt), Config.Pickup.TweenSpeed, true)
+        end
+    end
+
+    setTargetColliderPassable(nil, false)
+    restoreNormalGravity()
+    isEmergencyHiding = false
+    task.wait(0.08)
+    return true
+end
+
+-- Sebelum masuk SLEEP (semua item wajib habis), coba 1x sembunyi di tengah Safe Box (tidak dipaksa jika gagal!)
+local function enterSleepWithOneTimeHide(map)
+    if not map then return end
+    floorSleepMap = map
+
+    -- Jika Panic Time sudah aktif & opsi InstantElevatorOnPanicIfDone = true, langsung 1x wajib TP ke Real Elevator
+    if Config.ElevatorSafety.WakeFromSleepOnPanic
+       and not hasEnteredElevatorThisFloor
+       and (isPanicDeadlineReached() or (Config.ElevatorSafety.InstantElevatorOnPanicIfDone and isPanicTimeActive())) then
+        executePanicAbortAndReturnToElevator()
+        return
+    end
+
+    local landedInBox = false
+    local canTryHide  = Config.Pickup.HideBeforeSleep
+        and rootPart
+        and isPickupEnabled
+        and (not abortMovement)
+        and (not isExtractingMachine())
+        and (not isCurrentlyInsideElevator())
+        and (not isPanicDeadlineReached())
+        and (hadCapsulesThisFloor or isTriggerConditionMet())
+
+    if canTryHide then
+        local hideRoute = getNearestSafeColliderRoute(clampPositionAboveFloor(rootPart.Position), nil, nil, true)
+        local targetCol = hideRoute and hideRoute.targetCol
+        local centerPos = hideRoute and hideRoute.centerPos
+
+        if targetCol and centerPos then
+            setUIStatus("HIDE -> SLEEP...")
+            print("[SIMPLE PICKUP v3] Semua item wajib habis! Mencoba 1x masuk tengah Safe Box sebelum SLEEP...")
+            clearAllServerSyncedHolds()
+            setTargetColliderPassable(targetCol, true)
+
+            local flatDist = Vector2.new(rootPart.Position.X - centerPos.X, rootPart.Position.Z - centerPos.Z).Magnitude
+            local okHide   = false
+
+            if Config.Pickup.UseUnderFloorArcHide and flatDist <= 42.0 then
+                okHide = executeUnderFloorArcMove(centerPos, targetCol)
+            elseif Config.Pickup.FreefallBypass and flatDist > 42.0 then
+                okHide = executeHybridYTeleport(CFrame.new(centerPos), nil, 0, true, false)
+            else
+                local cancelled = teleportTween(CFrame.new(centerPos), Config.Pickup.HideEnterSpeed or 3.50, true, nil, false)
+                okHide = (not cancelled) and rootPart and (Vector2.new(rootPart.Position.X - centerPos.X, rootPart.Position.Z - centerPos.Z).Magnitude <= 4.5)
+            end
+
+            if okHide and rootPart and not abortMovement and not isExtractingMachine() and not isPanicDeadlineReached() then
+                if Vector2.new(rootPart.Position.X - centerPos.X, rootPart.Position.Z - centerPos.Z).Magnitude <= 4.5 then
+                    rootPart.CFrame = CFrame.new(centerPos)
+                end
+                landedInBox = true
+                print("[SIMPLE PICKUP v3] ✔ Berhasil 1x masuk tengah Safe Box! Masuk SLEEP (bangun otomatis saat Panic Time).")
+            else
+                print("[SIMPLE PICKUP v3] Percobaan 1x ke Safe Box meleset/gagal (tidak dipaksa). Lanjut SLEEP.")
+            end
+        end
+    end
+
+    -- Jika berhasil masuk tengah box, biarkan box tsb tetap passable agar karakter tidak mental keluar oleh fisika Roblox
+    releaseControlToPlayer(landedInBox)
+    clearSafeRadiusVisual()
+    setUIStatus("ITEM HABIS (SLEEP)")
+end
+
+-- NavMesh Pathfinding Fallback (jika terhalang >= 2 lapis tembok/collider)
+pathfindTween = function(targetCF, _attempt, customCancelFn)
+    if isPathfinding or not rootPart then return true end
+    isPathfinding = true
+    updateColliderCaches(false)
+
+    local walkY         = getSafeWalkY(rootPart.Position.Y)
+    local targetY       = getTargetStandingY(targetCF.Position.Y, true)
+    local startFlat     = Vector3.new(rootPart.Position.X, walkY, rootPart.Position.Z)
+    local computeTarget = Vector3.new(targetCF.Position.X, targetY, targetCF.Position.Z)
+    local attempt       = _attempt or 0
+
+    local currentParams = (attempt >= 2) and AGENT_PARAMS_LASTRESORT
+                       or (attempt == 1) and AGENT_PARAMS_FALLBACK
+                       or AGENT_PARAMS
+
+    for _, col in ipairs(cachedAllCols) do
+        if col and col:IsA("BasePart") and (not rootPart or not isPointInsideExpandedBox(rootPart.Position, col, 2.5, 2.5)) then
+            col.CanCollide = true
+        end
+    end
+
+    local tempBlockers = {}
+    local map = getMap()
+    local monstersFolder = map and map:FindFirstChild("Monsters")
+    if Config.Pickup.AvoidMonsters and monstersFolder then
+        for _, m in ipairs(monstersFolder:GetChildren()) do
+            if m:IsA("Model") then
+                local mp = getMonsterPart(m)
+                if mp and rootPart then
+                    local isLoose = isLooseMonsterName(m.Name)
+                    local rad     = isLoose and (Config.Pickup.LooseRadius or 10) or ((Config.Pickup.SafeRadius or 30) * 0.75)
+                    if (mp.Position - rootPart.Position).Magnitude > (rad * 0.6) and (mp.Position - computeTarget).Magnitude > 4.0 then
+                        local mb = Instance.new("Part")
+                        mb.Name, mb.Size, mb.Position = "_PFVirtualBlocker", Vector3.new(rad * 1.8, 12, rad * 1.8), mp.Position
+                        mb.Anchored, mb.CanCollide, mb.Transparency, mb.Parent = true, true, 1, Workspace
+                        table.insert(tempBlockers, mb)
+                    end
+                end
+            end
+        end
+    end
+
+    local path = PathfindingService:CreatePath(currentParams)
+    local ok   = pcall(function() path:ComputeAsync(startFlat, computeTarget) end)
+
+    for _, vb in ipairs(tempBlockers) do pcall(function() vb:Destroy() end) end
+    applyNoClipState(true)
+
+    if not ok or path.Status ~= Enum.PathStatus.Success then
+        if attempt < 2 then
+            isPathfinding = false
+            task.wait(0.05)
+            return pathfindTween(targetCF, attempt + 1, customCancelFn)
+        end
+        local cancelled = teleportTween(CFrame.new(computeTarget), Config.Pickup.TweenSpeed, false, customCancelFn)
+        isPathfinding = false
+        restoreNormalGravity()
+        if cancelled and isThreatened() and not isPanicDeadlineReached() then
+            performColliderHide("Ter-spot saat jalan NavMesh!")
+        end
+        return cancelled
+    end
+
+    local rawWps = path:GetWaypoints()
+    if #rawWps == 0 then
+        isPathfinding = false
+        local cancelled = teleportTween(CFrame.new(computeTarget), Config.Pickup.TweenSpeed, false, customCancelFn)
+        restoreNormalGravity()
+        return cancelled
+    end
+
+    local flatWps = {}
+    for i = 1, #rawWps do
+        local rawY = rawWps[i].Position.Y + 3.0
+        local h    = (math.abs(rawY - walkY) <= 1.8) and walkY or rawY
+        table.insert(flatWps, Vector3.new(rawWps[i].Position.X, h, rawWps[i].Position.Z))
+    end
+
+    local optimizedWps, curIdx = {}, 1
+    while curIdx < #flatWps do
+        local nextIdx    = curIdx + 1
+        local maxAllowed = (attempt == 0) and 1 or 0
+        for j = #flatWps, curIdx + 2, -1 do
+            local okSeg, layers = analyzeSegmentLayers(flatWps[curIdx], flatWps[j], nil, 1.4, false)
+            if okSeg and layers <= maxAllowed then nextIdx = j; break end
+        end
+        table.insert(optimizedWps, flatWps[nextIdx])
+        curIdx = nextIdx
+    end
+
+    for _, wpPos in ipairs(optimizedWps) do
+        if abortMovement or not isPickupEnabled or isExtractingMachine() or isPanicDeadlineReached() then
+            isPathfinding = false
+            restoreNormalGravity()
+            return true
+        end
+        local cancelled = teleportTween(CFrame.new(wpPos), Config.Pickup.TweenSpeed, false, customCancelFn)
+        if cancelled then
+            isPathfinding = false
+            restoreNormalGravity()
+            if isThreatened() and not isPanicDeadlineReached() then
+                performColliderHide("Ter-spot di tengah rute NavMesh!")
+            end
+            return true
+        end
+    end
+
+    isPathfinding = false
+    restoreNormalGravity()
+    if rootPart then rootPart.AssemblyLinearVelocity = Vector3.zero end
+    return false
+end
+
+local function safeSingleLayerTween(targetCF, speed, customCancelFn)
+    if not rootPart or isExtractingMachine() or isPanicDeadlineReached() then return true end
+
+    local walkY    = getSafeWalkY(rootPart.Position.Y)
+    local goalY    = getTargetStandingY(targetCF.Position.Y, true)
+    local startPos = Vector3.new(rootPart.Position.X, walkY, rootPart.Position.Z)
+    local goalPos  = Vector3.new(targetCF.Position.X, goalY, targetCF.Position.Z)
+
+    local goalCol = nil
+    updateColliderCaches(false)
+    for _, col in ipairs(cachedAllCols) do
+        if col and col.Parent and isPointInsideExpandedBox(goalPos, col, 1.5, 2.0) then
+            goalCol = col
+            break
+        end
+    end
+
+    local routeWps, okOneLayer, hitCol = buildSmartOneLayerRoute(startPos, goalPos, goalCol, false)
+
+    if okOneLayer and #routeWps > 0 then
+        if hitCol then setTargetColliderPassable(hitCol, true) end
+        if goalCol then setTargetColliderPassable(goalCol, true) end
+
+        local cancelled = false
+        for _, wp in ipairs(routeWps) do
+            if abortMovement or not isPickupEnabled or isExtractingMachine() or isPanicDeadlineReached() then
+                cancelled = true
+                break
+            end
+            cancelled = teleportTween(CFrame.new(wp), speed or Config.Pickup.TweenSpeed, false, customCancelFn)
+            if cancelled or abortMovement then break end
+        end
+
+        setTargetColliderPassable(nil, false)
+        if abortMovement or isPanicDeadlineReached() then return true end
+
+        if cancelled then
+            if isThreatened() then
+                performColliderHide("Ter-spot / Monster mendekat saat WalkSim Tween!")
+            end
+            return true
+        end
+
+        task.wait(0.03)
+        if rootPart and Vector2.new(rootPart.Position.X - goalPos.X, rootPart.Position.Z - goalPos.Z).Magnitude <= 6.5 then
+            return false
+        else
+            recordFailedRollbackZone(routeWps[1])
+        end
+    end
+
+    if Config.Pickup.PathfindFallback and not isPathfinding and not abortMovement and not isExtractingMachine() and not isPanicDeadlineReached() then
+        return pathfindTween(CFrame.new(goalPos), 1, customCancelFn)
+    end
+    return false
+end
+
+-- Freefall Bypass Engine (jarak jauh >= FreefallMinDistance atau darurat pulang lift)
+executeHybridYTeleport = function(targetCF, cancelCheckFn, retryLevel, ignoreThreat, allowDuringPanic)
+    if not rootPart or not character or isExtractingMachine() then return false end
+    if (not allowDuringPanic) and isPanicDeadlineReached() then return false end
+    local hum = character:FindFirstChildOfClass("Humanoid")
+    if not hum then return false end
+
+    local sinceLastFF = os.clock() - lastFreefallSuccessClock
+    if sinceLastFF < 0.35 then
+        restoreNormalGravity()
+        if hum and hum.Parent then hum:ChangeState(Enum.HumanoidStateType.Running) end
+        local cdEnd = os.clock() + (0.35 - sinceLastFF)
+        while os.clock() < cdEnd and isPickupEnabled and not abortMovement do
+            if isExtractingMachine() or ((not allowDuringPanic) and isPanicDeadlineReached()) or (cancelCheckFn and cancelCheckFn()) or (not ignoreThreat and isThreatened()) then
+                return false
+            end
+            task.wait(0.03)
+        end
+    end
+
+    local boost     = math.clamp(retryLevel or 0, 0, 3)
+    local destPos   = targetCF.Position
+    local surfaceY  = getSafeWalkY(destPos.Y)
+    local startPos  = Vector3.new(rootPart.Position.X, surfaceY, rootPart.Position.Z)
+    local dropDepth = math.max(Config.Pickup.FreefallDropDepth or 14, 10) + (boost * 4)
+    local dropSpeed = Config.Pickup.FreefallDropSpeed or 1.25
+    local ffDelay   = math.max(Config.Pickup.FreefallBypassDelay or 0.26, 0.12) + (boost * 0.08)
+
+    isDoingFreefallBypass = true
+    rootPart.Anchored     = false
+
+    local alreadyUnder = (rootPart.Position.Y < (surfaceY - 3.5))
+        and (hum:GetState() == Enum.HumanoidStateType.Freefall or rootPart.AssemblyLinearVelocity.Y < -2)
+
+    local aborted = false
+
+    if not alreadyUnder then
+        setFloorBelowPassable(rootPart.Position, true)
+        Workspace.Gravity = 0
+        hum.PlatformStand = false
+        hum.Sit           = false
+
+        local underPos = Vector3.new(startPos.X, surfaceY - dropDepth, startPos.Z)
+        local baseSpd  = player:GetAttribute("KM_MAX_PLAYER_SPEED") or 27.5
+        local tweenSpd = math.max(baseSpd * dropSpeed, 18)
+        local tweenDur = math.max(math.max(rootPart.Position.Y - underPos.Y, 4) / tweenSpd, 0.12)
+
+        local tw = TweenService:Create(rootPart, TweenInfo.new(tweenDur, Enum.EasingStyle.Linear), { CFrame = CFrame.new(underPos) })
+        activeTween = tw
+        tw:Play()
+
+        local done = false
+        tw.Completed:Connect(function() done = true end)
+
+        while not done and (isPickupEnabled or allowDuringPanic) do
+            if abortMovement or isExtractingMachine() or ((not allowDuringPanic) and isPanicDeadlineReached()) or (cancelCheckFn and cancelCheckFn()) or (not ignoreThreat and isThreatened()) then
+                tw:Cancel()
+                aborted = true
+                break
+            end
+            setFloorBelowPassable(rootPart.Position, true)
+            hum:ChangeState(Enum.HumanoidStateType.Freefall)
+            rootPart.AssemblyLinearVelocity  = Vector3.new(0, -tweenSpd, 0)
+            rootPart.AssemblyAngularVelocity = Vector3.zero
+            task.wait(0.02)
+        end
+        if activeTween == tw then activeTween = nil end
+    end
+
+    if aborted or not rootPart or (not isPickupEnabled and not allowDuringPanic) then
+        setFloorBelowPassable(nil, false)
+        restoreNormalGravity()
+        if rootPart and rootPart.Position.Y < (surfaceY - 2) then
+            teleportplr(CFrame.new(startPos), false)
+            if hum and hum.Parent then hum:ChangeState(Enum.HumanoidStateType.Running) end
+        end
+        isDoingFreefallBypass = false
+        return false
+    end
+
+    restoreNormalGravity()
+    hum:ChangeState(Enum.HumanoidStateType.Freefall)
+    if rootPart.AssemblyLinearVelocity.Y > -15 then
+        rootPart.AssemblyLinearVelocity = Vector3.new(0, -28, 0)
+    end
+
+    local holdClock = os.clock()
+    local waitTime  = alreadyUnder and 0.06 or ffDelay
+    while (os.clock() - holdClock) < waitTime and (isPickupEnabled or allowDuringPanic) and not abortMovement do
+        if isExtractingMachine() or ((not allowDuringPanic) and isPanicDeadlineReached()) or (cancelCheckFn and cancelCheckFn()) or (not ignoreThreat and isThreatened()) then
+            aborted = true
+            break
+        end
+        if hum:GetState() ~= Enum.HumanoidStateType.Freefall then
+            hum:ChangeState(Enum.HumanoidStateType.Freefall)
+        end
+        task.wait(0.02)
+    end
+
+    setFloorBelowPassable(nil, false)
+
+    if aborted or not rootPart or (not isPickupEnabled and not allowDuringPanic) then
+        restoreNormalGravity()
+        if rootPart and rootPart.Position.Y < (surfaceY - 2) then
+            teleportplr(CFrame.new(startPos), false)
+            if hum and hum.Parent then hum:ChangeState(Enum.HumanoidStateType.Running) end
+        end
+        isDoingFreefallBypass = false
+        return false
+    end
+
+    local finalDestCF = CFrame.new(destPos)
+    Workspace.Gravity = 0
+    local snapConn = RunService.Heartbeat:Connect(function()
+        if rootPart and not abortMovement and (isPickupEnabled or allowDuringPanic) then
+            rootPart.AssemblyLinearVelocity  = Vector3.zero
+            rootPart.AssemblyAngularVelocity = Vector3.zero
+            rootPart.CFrame = finalDestCF
+        end
+    end)
+    task.wait(0.20)
+    if snapConn then snapConn:Disconnect() end
+
+    teleportplr(finalDestCF, false)
+    restoreNormalGravity()
+    if hum and hum.Parent then
+        hum:ChangeState(Enum.HumanoidStateType.Landed)
+        hum:ChangeState(Enum.HumanoidStateType.Running)
+    end
+
+    task.wait(0.15)
+    isDoingFreefallBypass = false
+
+    if rootPart then
+        local flatDist = Vector2.new(rootPart.Position.X - destPos.X, rootPart.Position.Z - destPos.Z).Magnitude
+        if flatDist <= 8.0 and math.abs(rootPart.Position.Y - destPos.Y) <= 8.0 then
+            lastValidFloorY          = rootPart.Position.Y
+            lastFreefallSuccessClock = os.clock()
+            return true
+        end
+        if rootPart.Position.Y < (math.min(surfaceY, destPos.Y) - 3) then
+            teleportplr(CFrame.new(startPos), false)
+            if hum and hum.Parent then hum:ChangeState(Enum.HumanoidStateType.Running) end
+            task.wait(0.04)
+        end
+    end
+    return false
+end
+
+-- ==============================================================================
+-- [SECTION 6] VISUALS, PASSIVE CLOSE AURA & MAIN AUTO-PICKUP LOOP
+-- ==============================================================================
+local rangeDangerFill, rangeDangerRing, rangeLooseRing = nil, nil, nil
+
+clearSafeRadiusVisual = function()
+    if rangeDangerFill then pcall(function() rangeDangerFill:Destroy() end); rangeDangerFill = nil end
+    if rangeDangerRing then pcall(function() rangeDangerRing:Destroy() end); rangeDangerRing = nil end
+    if rangeLooseRing  then pcall(function() rangeLooseRing:Destroy() end);  rangeLooseRing  = nil end
+end
+
+local function updateSafeRadiusVisual(activeNow)
+    if not Config.RangeESP or not rootPart or not isPickupEnabled or not activeNow then
+        clearSafeRadiusVisual()
+        return
+    end
+    local dangerRad = Config.Pickup.SafeRadius or 30
+    local looseRad  = Config.Pickup.LooseRadius or 10
+    local mainColor = isThreatened() and Color3.fromRGB(255, 55, 55) or Color3.fromRGB(45, 255, 115)
+    local flatAngle = CFrame.new(0, -2.6, 0) * CFrame.Angles(math.rad(90), 0, 0)
+
+    if not rangeDangerFill or not rangeDangerFill.Parent then
+        rangeDangerFill = Instance.new("CylinderHandleAdornment")
+        rangeDangerFill.Name, rangeDangerFill.Height, rangeDangerFill.Transparency, rangeDangerFill.AlwaysOnTop, rangeDangerFill.ZIndex = "_SP_DangerFill", 0.05, 0.86, true, 0
+        rangeDangerFill.Parent = rootPart
+    end
+    rangeDangerFill.Adornee, rangeDangerFill.Radius, rangeDangerFill.Color3, rangeDangerFill.CFrame = rootPart, dangerRad, mainColor, flatAngle
+
+    if not rangeDangerRing or not rangeDangerRing.Parent then
+        rangeDangerRing = Instance.new("CylinderHandleAdornment")
+        rangeDangerRing.Name, rangeDangerRing.Height, rangeDangerRing.Transparency, rangeDangerRing.AlwaysOnTop, rangeDangerRing.ZIndex = "_SP_DangerRing", 0.12, 0.22, true, 1
+        rangeDangerRing.Parent = rootPart
+    end
+    rangeDangerRing.Adornee, rangeDangerRing.Radius, rangeDangerRing.InnerRadius, rangeDangerRing.Color3, rangeDangerRing.CFrame = rootPart, dangerRad, math.max(dangerRad - 0.35, 0), mainColor, flatAngle
+
+    if not rangeLooseRing or not rangeLooseRing.Parent then
+        rangeLooseRing = Instance.new("CylinderHandleAdornment")
+        rangeLooseRing.Name, rangeLooseRing.Height, rangeLooseRing.Transparency, rangeLooseRing.AlwaysOnTop, rangeLooseRing.ZIndex = "_SP_LooseRing", 0.10, 0.35, true, 1
+        rangeLooseRing.Parent = rootPart
+    end
+    rangeLooseRing.Adornee, rangeLooseRing.Radius, rangeLooseRing.InnerRadius, rangeLooseRing.Color3, rangeLooseRing.CFrame = rootPart, looseRad, math.max(looseRad - 0.25, 0), Color3.fromRGB(180, 255, 70), flatAngle
+end
+
+local function interactWithPrompt(prompt)
+    prompt.RequiresLineOfSight   = false
+    prompt.MaxActivationDistance = math.huge
+    if fireproximityprompt then
+        fireproximityprompt(prompt, 1)
+    else
+        pcall(function()
+            prompt:InputHoldBegin()
+            if prompt.HoldDuration > 0 then task.wait(prompt.HoldDuration) end
+            prompt:InputHoldEnd()
+        end)
+    end
+end
+
+local function getItemPrompt(item)
+    if not item or not item.Parent then return nil, nil end
+    local pp = item:FindFirstChild("Prompt")
+    if pp then
+        local prox = pp:FindFirstChild("ProximityPrompt") or pp:FindFirstChildWhichIsA("ProximityPrompt")
+        if prox then
+            local pPos = pp:IsA("BasePart") and pp.Position or item:GetPivot().Position
+            return prox, pPos
+        end
+    end
+    local prox = item:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if prox then
+        local anc  = prox:FindFirstAncestorWhichIsA("BasePart")
+        local pPos = anc and anc.Position or item:GetPivot().Position
+        return prox, pPos
+    end
+    return nil, nil
+end
+
+local function applyItemESP()
+    if not Config.ItemESP.Enable then return end
+    local map = getMap()
+    local itemsFolder = map and map:FindFirstChild("Items")
+    if not itemsFolder then return end
+
+    for _, item in ipairs(itemsFolder:GetChildren()) do
+        if item:IsA("Model") then
+            local hl = item:FindFirstChild("_SimpleItemESP")
+            if not hl then
+                hl                  = Instance.new("Highlight")
+                hl.Name             = "_SimpleItemESP"
+                hl.FillTransparency = 0.45
+                hl.OutlineColor     = Color3.fromRGB(255, 255, 255)
+                hl.Parent           = item
+            end
+
+            if isMandatory(item.Name, item) then
+                hl.FillColor = Color3.fromRGB(0, 255, 255)       -- Cyan terang = ResearchCapsule
+            elseif isIgnored(item.Name) or item:GetAttribute("BlacklistLimbo") then
+                hl.FillColor = Color3.fromRGB(255, 40, 40)
+            elseif isPriority(item.Name) then
+                hl.FillColor = Color3.fromRGB(255, 230, 0)
+            elseif isSecondPriority(item.Name) then
+                hl.FillColor = Color3.fromRGB(255, 100, 255)
+            else
+                hl.FillColor = Color3.fromRGB(60, 255, 100)
+            end
+        end
+    end
+end
+
+local function clearItemESP()
+    local map = getMap()
+    local itemsFolder = map and map:FindFirstChild("Items")
+    if not itemsFolder then return end
+    for _, item in ipairs(itemsFolder:GetChildren()) do
+        local hl = item:FindFirstChild("_SimpleItemESP")
+        if hl then hl:Destroy() end
+    end
+end
+
+local function getSafeOpenAirItemCFrame(rawPos)
+    local walkY  = getSafeWalkY(rawPos.Y)
+    local standY = getTargetStandingY(rawPos.Y, false)
+    local exact  = Vector3.new(rawPos.X, standY, rawPos.Z)
+    if isPointStrictlyOpenAir(exact, 1.35) then
+        return CFrame.new(exact)
+    end
+
+    local bestPt, bestMobDist = nil, -1
+    local dirs = {
+        Vector3.new(1, 0, 0), Vector3.new(-1, 0, 0),
+        Vector3.new(0, 0, 1), Vector3.new(0, 0, -1),
+        Vector3.new(0.707, 0, 0.707), Vector3.new(-0.707, 0, 0.707),
+        Vector3.new(0.707, 0, -0.707), Vector3.new(-0.707, 0, -0.707),
+    }
+    for _, rad in ipairs({ 3.8, 6.2, 8.5 }) do
+        for _, d in ipairs(dirs) do
+            local cand = Vector3.new(rawPos.X, walkY, rawPos.Z) + (d * rad)
+            if isPointStrictlyOpenAir(cand, 1.35) then
+                local mDist = getMinDistanceToMonsters(cand)
+                if mDist > bestMobDist then bestMobDist = mDist; bestPt = cand end
+            end
+        end
+        if bestPt then break end
+    end
+    return CFrame.new(bestPt or exact)
+end
+
+-- Membaca Config.Pickup.MandatoryList secara otomatis dan menghitung sisa tiap item di floor saat ini
+local function getMandatoryBreakdownText()
+    local list = Config.Pickup.MandatoryList or {}
+    if #list == 0 then
+        return "MandatoryList: (Kosong)"
+    end
+
+    local counts = {}
+    for i = 1, #list do
+        counts[i] = 0
+    end
+
+    local map         = getMap()
+    local itemsFolder = map and map:FindFirstChild("Items")
+    if itemsFolder then
+        for _, item in ipairs(itemsFolder:GetChildren()) do
+            if item:IsA("Model") and item.Parent and not isIgnored(item.Name) then
+                local iLower     = string.lower(item.Name)
+                local matchedIdx = nil
+
+                -- 1. Cocokkan langsung ke nama di Config.Pickup.MandatoryList
+                for idx, targetName in ipairs(list) do
+                    local tLower = string.lower(tostring(targetName))
+                    if iLower == tLower or string.find(iLower, tLower, 1, true) then
+                        matchedIdx = idx
+                        break
+                    end
+                end
+
+                -- 2. Cadangan: cocokkan lewat teks ProximityPrompt (misal "5 Ornaments" -> cocok ke "Ornament")
+                if not matchedIdx and Config.Pickup.MandatoryPromptKeywords then
+                    local prox = item:FindFirstChildWhichIsA("ProximityPrompt", true)
+                    if prox then
+                        local objTxt = string.lower(tostring(prox.ObjectText or ""))
+                        for idx, targetName in ipairs(list) do
+                            if string.find(objTxt, string.lower(tostring(targetName)), 1, true) then
+                                matchedIdx = idx
+                                break
+                            end
+                        end
+                    end
+                end
+
+                if matchedIdx then
+                    counts[matchedIdx] = counts[matchedIdx] + 1
+                end
+            end
+        end
+    end
+
+    local lines = {}
+    for idx, targetName in ipairs(list) do
+        table.insert(lines, string.format("%s: %d", tostring(targetName), counts[idx]))
+    end
+    return "🎯 " .. table.concat(lines, "  •  ")
+end
+
+-- Update teks info live di UI (Total Wajib | Mesin | Timer Lift + Rincian MandatoryList)
+local function updateLiveInfoHUD()
+    local capCount = getRemainingCapsulesCount()
+
+    if infoTextLabel and infoTextLabel.Parent then
+        local curGen, totGen   = getMachineProgress()
+        local panicNow, secRem = isPanicTimeActive()
+        local timerStr         = secRem and (tostring(secRem) .. "s") or (panicNow and "PANIC" or "-")
+        infoTextLabel.Text       = string.format("Wajib: %d  |  Mesin: %d/%d  |  Lift: %s", capCount, curGen, totGen, timerStr)
+        infoTextLabel.TextColor3 = (capCount > 0) and Color3.fromRGB(0, 240, 255) or Color3.fromRGB(110, 255, 140)
+    end
+
+    if mandatoryListLabel and mandatoryListLabel.Parent then
+        mandatoryListLabel.Text       = getMandatoryBreakdownText()
+        mandatoryListLabel.TextColor3 = (capCount > 0) and Color3.fromRGB(220, 245, 255) or Color3.fromRGB(110, 255, 140)
+    end
+end
+
+-- Thread A: Passive Aura + Live HUD Counter
+-- Aura selalu aktif selama ResearchCapsule masih > 0 (abaikan MinMachinesCompleted & tanpa memindahkan karakter!)
+task.spawn(function()
+    while task.wait(0.15) do
+        if not isInstanceAlive() then break end
+        updateLiveInfoHUD()
+
+        local map           = getMap()
+        local sleeping      = isFloorSleeping(map)
+        local trigOk        = isTriggerConditionMet()
+        local panicEnd      = isPanicDeadlineReached()
+        local remainingCaps = getRemainingCapsulesCount()
+
+        updateSafeRadiusVisual((not sleeping) and trigOk and (not panicEnd) and isFloorInProgress())
+
+        -- Mati total jika script OFF, sudah SLEEP (Mandatory habis ATAU Panic Abort), atau sedang Auto-Hide
+        if not isPickupEnabled or abortMovement or sleeping or isEmergencyHiding then
+            continue
+        end
+        if not isFloorInProgress() or isVotingOrDoorsTransitionActive() then
+            continue
+        end
+
+        -- Tetap aktif dari awal floor (abaikan MinMachinesCompleted) selama Capsule masih > 0
+        local auraAllowedNow = trigOk or (Config.TriggerRules.AllowCloseAuraBeforeTrigger and remainingCaps > 0)
+        if not auraAllowedNow then
+            continue
+        end
+
+        character = player.Character
+        rootPart  = character and character:FindFirstChild("HumanoidRootPart")
+        if not rootPart then continue end
+
+        local itemsFolder = map and map:FindFirstChild("Items")
+        if not itemsFolder then continue end
+
+        local extractingNow = isExtractingMachine()
+        local auraRad       = extractingNow
+            and (Config.Pickup.ExtractCloseAuraRange or 30)
+            or (Config.Pickup.AuraRange or 30)
+        local rpPos = rootPart.Position
+
+        -- Sebelum trigger mesin tercapai / saat Panic Abort, aura fokus menyedot ResearchCapsule (Tier 0) saja
+        local onlyCapsuleAuraNow = (not trigOk) or panicEnd or (extractingNow and Config.Pickup.ExtractAuraOnlyCapsule)
+
+        for _, item in ipairs(itemsFolder:GetChildren()) do
+            if item:IsA("Model") and item.Parent and not item:GetAttribute("BlacklistLimbo") then
+                local tier = getItemPriorityTier(item.Name, item)
+                if tier ~= nil then
+                    if (not onlyCapsuleAuraNow) or (tier == 0) then
+                        local prox, pPos = getItemPrompt(item)
+                        if prox and prox.Enabled and pPos and (pPos - rpPos).Magnitude <= auraRad then
+                            interactWithPrompt(prox)
+                        end
+                    end
+                end
+            end
+        end
+    end
+end)
+
+-- Thread B: Main Smart Auto-Pickup Loop
+task.spawn(function()
+    local skipCounts            = setmetatable({}, { __mode = "k" })
+    local cooldownUntil         = setmetatable({}, { __mode = "k" })
+    local itemFreefallFailCount = 0
+    local wasWaitingExtract     = false
+
+    local function getSortedCandidateItems()
+        local safeList, guardedCapsules = {}, {}
+        local curMap = getMap()
+        local folder = curMap and curMap:FindFirstChild("Items")
+        if not folder or not rootPart then return safeList, guardedCapsules end
+
+        local now          = os.clock()
+        local rpPos        = rootPart.Position
+        local minFFDist    = Config.Pickup.FreefallMinDistance or 65
+        local maxFFRetries = Config.Pickup.FreefallMaxRetries or 3
+
+        for _, item in ipairs(folder:GetChildren()) do
+            if item:IsA("Model") and item.Parent and not item:GetAttribute("BlacklistLimbo") then
+                local tier = getItemPriorityTier(item.Name, item)
+                if tier ~= nil then
+                    local ok, itemPos = pcall(function() return item:GetPivot().Position end)
+                    if ok and itemPos then
+                        local isCapsule  = (tier == 0)
+                        local flatDist   = Vector2.new(rpPos.X - itemPos.X, rpPos.Z - itemPos.Z).Magnitude
+                        local willWalk   = (not Config.Pickup.FreefallBypass) or (flatDist < minFFDist) or (itemFreefallFailCount >= maxFFRetries)
+                        local isCooldown = cooldownUntil[item] and (now < cooldownUntil[item])
+                        local isDanger   = isCooldown or isItemAreaDangerous(itemPos, isCapsule, willWalk)
+
+                        local entry = {
+                            instance  = item,
+                            name      = item.Name,
+                            tier      = tier,
+                            isCapsule = isCapsule,
+                            pos       = itemPos,
+                            dist      = flatDist,
+                            willWalk  = willWalk,
+                        }
+
+                        if isDanger then
+                            if isCapsule then table.insert(guardedCapsules, entry) end
+                        else
+                            table.insert(safeList, entry)
+                        end
+                    end
+                end
+            end
+        end
+
+        local function strictSort(a, b)
+            if a.tier ~= b.tier then return a.tier < b.tier end
+            return a.dist < b.dist
+        end
+        table.sort(safeList, strictSort)
+        table.sort(guardedCapsules, strictSort)
+        return safeList, guardedCapsules
+    end
+
+    while task.wait(0.15) do
+        if not isInstanceAlive() then break end
+
+        if not isPickupEnabled or abortMovement then
+            if isMovingToItem or isEmergencyHiding then releaseControlToPlayer() end
+            setUIStatus("PICKUP: OFF")
+            continue
+        end
+
+        local map = getMap()
+        character = player.Character
+        rootPart  = character and character:FindFirstChild("HumanoidRootPart")
+        if not map or not character or not rootPart then
+            task.wait(0.25)
+            continue
+        end
+
+        -- 0. CEK STATUS SLEEP / PANIC ABORT:
+        --    a) Sudah 1x terverifikasi pulang ke Real Elevator -> 100% DIAM SAMPAI NEXT FLOOR!
+        --    b) Sedang SLEEP karena item wajib habis -> bangun sebentar saat Panic Time untuk 1x WAJIB TP ke Real Elevator!
+        if floorAbortedByPanicMap == map then
+            if isMovingToItem or isEmergencyHiding or forceCharNoClip then
+                releaseControlToPlayer()
+            end
+            setUIStatus("PANIC: DI LIFT (SLEEP)")
+            task.wait(0.40)
+            continue
+        elseif floorSleepMap == map then
+            if isMovingToItem or isEmergencyHiding then
+                releaseControlToPlayer(true)
+            end
+            if Config.ElevatorSafety.WakeFromSleepOnPanic
+               and not hasEnteredElevatorThisFloor
+               and isFloorInProgress()
+               and not isVotingOrDoorsTransitionActive() then
+                local shouldWakeForLift = isPanicDeadlineReached()
+                    or (Config.ElevatorSafety.InstantElevatorOnPanicIfDone and isPanicTimeActive())
+                if shouldWakeForLift then
+                    print("[SIMPLE PICKUP v3] ⏰ Panic Time aktif saat SLEEP! Bangun sebentar untuk 1x WAJIB TP ke Real Elevator...")
+                    executePanicAbortAndReturnToElevator()
+                    continue
+                elseif Config.ElevatorSafety.NeverLeaveElevatorOnPanic and isPanicTimeActive() and isCurrentlyInsideElevator() then
+                    floorAbortedByPanicMap      = map
+                    hasEnteredElevatorThisFloor = true
+                    releaseControlToPlayer()
+                    setUIStatus("PANIC: DI LIFT (SLEEP)")
+                    continue
+                end
+            end
+            setUIStatus("ITEM HABIS (SLEEP)")
+            task.wait(0.30)
+            continue
+        end
+
+        -- 1. Cek Transisi Floor (Voting ends in... / Doors opening in... / FloorInProgress = false)
+        if not isFloorInProgress() or isVotingOrDoorsTransitionActive() then
+            if isMovingToItem then releaseControlToPlayer() end
+            setUIStatus("TRANSISI / VOTING...")
+            task.wait(0.25)
+            continue
+        end
+
+        if not floorActiveTimestamp then
+            floorActiveTimestamp = os.clock()
+        end
+
+        applyItemESP()
+
+        -- 2. CEK TOTAL SHUTDOWN JIKA RESEARCH CAPSULE SUDAH 0 (HABIS TOTAL DI FLOOR INI)
+        local remainingCaps = getRemainingCapsulesCount()
+        if Config.Pickup.SleepWhenCapsulesDone and Config.Pickup.OnlyMandatoryItems then
+            local floorLoadedEnough = hadCapsulesThisFloor or ((os.clock() - floorActiveTimestamp) >= 3.0)
+            if remainingCaps == 0 and floorLoadedEnough then
+                enterSleepWithOneTimeHide(map)
+                task.wait(0.30)
+                continue
+            end
+        end
+
+        -- 3. CEK PANIC TIME ABORT (<= PanicAbortSeconds, default 10 detik) -> WAJIB BATAL & PULANG KE LIFT!
+        local panicDeadline = isPanicDeadlineReached()
+        if panicDeadline then
+            executePanicAbortAndReturnToElevator()
+            continue
+        end
+
+        -- Jika sudah di dalam kabin Real Elevator saat Panic Time, dilarang keluar lagi
+        if Config.ElevatorSafety.NeverLeaveElevatorOnPanic and isPanicTimeActive() and isCurrentlyInsideElevator() then
+            floorAbortedByPanicMap      = map
+            hasEnteredElevatorThisFloor = true
+            releaseControlToPlayer()
+            setUIStatus("DI LIFT (PANIC LOCK)")
+            task.wait(0.40)
+            continue
+        end
+
+        -- 4. CEK TRIGGER RULES (Default: Minimal 1 Mesin Selesai)
+        local trigOk, trigReason = isTriggerConditionMet()
+        if not trigOk then
+            if isMovingToItem then releaseControlToPlayer() end
+            setUIStatus(trigReason)
+            task.wait(0.30)
+            continue
+        end
+
+        -- 5. ATURAN MUTLAK: Jika sedang Ekstraksi Mesin, JANGAN CANCEL! Tunggu selesai (Aura kapsul dekat tetap aktif)
+        if isExtractingMachine() then
+            if isMovingToItem then releaseControlToPlayer() end
+            if not wasWaitingExtract then
+                print("[SIMPLE PICKUP v3] UI Ekstraksi aktif -> Menunggu selesai (TIDAK di-cancel, Aura kapsul dekat tetap aktif).")
+                wasWaitingExtract = true
+            end
+            setUIStatus("WAIT EKSTRAKSI")
+            task.wait(0.15)
+            continue
+        elseif wasWaitingExtract then
+            wasWaitingExtract = false
+            print("[SIMPLE PICKUP v3] Ekstraksi selesai! Lanjut sapu ResearchCapsule...")
+        end
+
+        -- 6. Jika ter-spot atau monster masuk SafeRadius, langsung Auto-Hide ke Thick Collider!
+        if isThreatened() then
+            isMovingToItem = false
+            performColliderHide("Monster dekat / ter-spot sebelum bergerak ke item!")
+            if isPanicDeadlineReached() then
+                executePanicAbortAndReturnToElevator()
+            end
+            continue
+        end
+
+        local safeList, guardedCapsules = getSortedCandidateItems()
+        local chosen = safeList[1]
+
+        if not chosen then
+            if isMovingToItem then releaseControlToPlayer() end
+            if #guardedCapsules > 0 then
+                setUIStatus("CAPSULE DIJAGA (" .. #guardedCapsules .. ")")
+                task.wait(0.30)
+            elseif Config.Pickup.SleepWhenCapsulesDone and remainingCaps == 0 then
+                enterSleepWithOneTimeHide(map)
+            else
+                setUIStatus("LANTAI BERSIH")
+                task.wait(0.30)
+            end
+            continue
+        end
+
+        local item      = chosen.instance
+        local itemPos   = chosen.pos
+        local isCapsule = chosen.isCapsule
+        setUIStatus(isCapsule and ("KEJAR CAPSULE (" .. remainingCaps .. ")") or ("AMBIL: " .. chosen.name))
+
+        -- [INSTANT AURA SNATCH]: Jika sudah dalam jangkauan Aura, langsung sedot tanpa gerak!
+        local directDist = Vector2.new(rootPart.Position.X - itemPos.X, rootPart.Position.Z - itemPos.Z).Magnitude
+        local auraLimit  = math.max((Config.Pickup.AuraRange or 30) - 4, 18)
+        if directDist <= auraLimit and not isThreatened() then
+            for _ = 1, 5 do
+                if not item.Parent or isExtractingMachine() or isThreatened() or isPanicDeadlineReached() or not isPickupEnabled then break end
+                local prox = getItemPrompt(item)
+                if prox and prox.Enabled then interactWithPrompt(prox) end
+                task.wait(0.05)
+            end
+            if not item.Parent then
+                itemFreefallFailCount = 0
+                continue
+            end
+        end
+
+        local targetCF     = getSafeOpenAirItemCFrame(itemPos)
+        local flatDist     = Vector2.new(rootPart.Position.X - targetCF.Position.X, rootPart.Position.Z - targetCF.Position.Z).Magnitude
+        local minFFDist    = Config.Pickup.FreefallMinDistance or 65
+        local maxFFRetries = Config.Pickup.FreefallMaxRetries or 3
+        local useTweenNow  = (not Config.Pickup.FreefallBypass) or (flatDist < minFFDist) or (itemFreefallFailCount >= maxFFRetries)
+
+        local switchedByMonster = false
+        local function cancelCheckFn()
+            if not item or not item.Parent then return true end
+            if isExtractingMachine() or isPanicDeadlineReached() then return true end
+            if Config.Pickup.AvoidMonsters and isItemAreaDangerous(item:GetPivot().Position, isCapsule, useTweenNow) then
+                cooldownUntil[item] = os.clock() + (isCapsule and 3.0 or 5.0)
+                switchedByMonster   = true
+                return true
+            end
+            return false
+        end
+
+        isMovingToItem = true
+        local moveInterrupted = false
+
+        if not useTweenNow then
+            -- JARAK JAUH (>= 65 studs): Freefall Bypass dulu, gagal 3x otomatis fallback ke Dual-Speed Tween!
+            local okFF = executeHybridYTeleport(targetCF, cancelCheckFn, itemFreefallFailCount, false, false)
+            if okFF then
+                itemFreefallFailCount = 0
+            elseif not (abortMovement or not isPickupEnabled or isExtractingMachine() or isPanicDeadlineReached() or cancelCheckFn() or isThreatened()) then
+                itemFreefallFailCount = itemFreefallFailCount + 1
+                print(string.format("[SIMPLE PICKUP v3] Freefall Rollback (%d/%d) pada %s", itemFreefallFailCount, maxFFRetries, chosen.name))
+                if itemFreefallFailCount < maxFFRetries then
+                    isMovingToItem = false
+                    task.wait(0.05)
+                    continue
+                else
+                    useTweenNow = true
+                    if Config.Pickup.MovementMode == "Instant" then
+                        teleportplr(targetCF, false)
+                    else
+                        moveInterrupted = safeSingleLayerTween(targetCF, Config.Pickup.TweenSpeed, cancelCheckFn)
+                    end
+                end
+            end
+        else
+            -- JARAK DEKAT (< 65 studs) ATAU FALLBACK: Langsung Dual-Speed WalkSim Tween (3.50 / 1.05) + 1-Layer + NavMesh!
+            if Config.Pickup.MovementMode == "Instant" then
+                teleportplr(targetCF, false)
+            else
+                moveInterrupted = safeSingleLayerTween(targetCF, Config.Pickup.TweenSpeed, cancelCheckFn)
+                if not moveInterrupted then
+                    itemFreefallFailCount = 0
+                end
+            end
+        end
+
+        isMovingToItem = false
+        applyNoClipState(false)
+
+        if isPanicDeadlineReached() then
+            executePanicAbortAndReturnToElevator()
+            continue
+        end
+
+        if abortMovement or not isPickupEnabled or isExtractingMachine() then
+            continue
+        end
+
+        if Config.Pickup.SleepWhenCapsulesDone and Config.Pickup.OnlyMandatoryItems and getRemainingCapsulesCount() == 0 then
+            enterSleepWithOneTimeHide(map)
+            continue
+        end
+
+        if isThreatened() then
+            performColliderHide("Ter-spot / Monster mendekat saat menuju " .. chosen.name .. "!")
+            continue
+        end
+
+        if switchedByMonster or not item.Parent then
+            continue
+        end
+
+        local horizDist = Vector2.new(rootPart.Position.X - itemPos.X, rootPart.Position.Z - itemPos.Z).Magnitude
+        if moveInterrupted or horizDist > 12.0 then
+            skipCounts[item] = (skipCounts[item] or 0) + 1
+            if skipCounts[item] >= 3 then
+                if isCapsule then
+                    cooldownUntil[item] = os.clock() + 4.0
+                    skipCounts[item]    = 0
+                elseif isPriority(item.Name) then
+                    cooldownUntil[item] = os.clock() + 15.0
+                    skipCounts[item]    = 0
+                else
+                    item:SetAttribute("BlacklistLimbo", true)
+                end
+            end
+            continue
+        end
+
+        -- Hold posisi stabil di dekat item sambil memicu ProximityPrompt
+        local holdPos = rootPart.Position
+        local plat    = Instance.new("Part")
+        plat.Size, plat.Anchored, plat.CanCollide, plat.Transparency = Vector3.new(10, 1, 10), true, true, 1
+        plat.CFrame, plat.Parent = CFrame.new(holdPos.X, holdPos.Y - getSafeFloorPlatOffset(), holdPos.Z), Workspace
+
+        local holdConn           = startServerSyncedHold(function() return holdPos end)
+        local waitTicks          = 0
+        local monsterInterrupted = false
+
+        while item.Parent and waitTicks < 14 and not abortMovement and isPickupEnabled and not isExtractingMachine() and not isPanicDeadlineReached() do
+            if isThreatened() then
+                monsterInterrupted = true
+                break
+            end
+            if Config.Pickup.AvoidMonsters and isItemAreaDangerous(itemPos, isCapsule, false) then
+                cooldownUntil[item] = os.clock() + (isCapsule and 3.0 or 5.0)
+                break
+            end
+            local prox = getItemPrompt(item)
+            if prox and prox.Enabled then interactWithPrompt(prox) end
+            task.wait(0.06)
+            waitTicks = waitTicks + 1
+        end
+
+        if holdConn then holdConn:Disconnect() end
+        clearAllServerSyncedHolds()
+        if plat and plat.Parent then plat:Destroy() end
+        if rootPart then rootPart.Anchored = false end
+        restoreNormalGravity()
+
+        if isPanicDeadlineReached() then
+            executePanicAbortAndReturnToElevator()
+            continue
+        end
+
+        if Config.Pickup.SleepWhenCapsulesDone and Config.Pickup.OnlyMandatoryItems and getRemainingCapsulesCount() == 0 then
+            enterSleepWithOneTimeHide(map)
+            continue
+        end
+
+        if monsterInterrupted or isThreatened() then
+            performColliderHide("Monster mendekat saat memungut " .. chosen.name .. "!")
+            continue
+        end
+
+        if item.Parent and not isExtractingMachine() then
+            skipCounts[item] = (skipCounts[item] or 0) + 1
+            if skipCounts[item] >= 3 then
+                if isCapsule then
+                    cooldownUntil[item] = os.clock() + 4.0
+                    skipCounts[item]    = 0
+                elseif isPriority(item.Name) then
+                    cooldownUntil[item] = os.clock() + 15.0
+                    skipCounts[item]    = 0
+                else
+                    item:SetAttribute("BlacklistLimbo", true)
+                end
+            end
+        else
+            itemFreefallFailCount = 0
+        end
+    end
+end)
+
+-- ==============================================================================
+-- [SECTION 7] COMPACT DASHBOARD UI (STATUS + LIVE CAPSULE COUNTER + MIN MACHINE MINIMIZE + CLOSE [X] + AUTO MANDATORY LIST)
+-- ==============================================================================
+local guiContainer = pcall(function() return CoreGui end) and CoreGui or player:WaitForChild("PlayerGui")
+local oldUI = guiContainer:FindFirstChild("SimpleAutoPickupUI")
+if oldUI then oldUI:Destroy() end
+
+local isMinimized = (Config.AutoMinimize == true)
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name         = "SimpleAutoPickupUI"
+screenGui.ResetOnSpawn = false
+screenGui.Parent       = guiContainer
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Name             = "MainFrame"
+mainFrame.Size             = UDim2.new(0, 282, 0, 32)
+mainFrame.AutomaticSize    = Enum.AutomaticSize.Y
+mainFrame.Position         = UDim2.new(0.5, -141, 0, 16)
+mainFrame.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
+mainFrame.BorderSizePixel  = 0
+mainFrame.Active           = true
+mainFrame.Draggable        = true
+mainFrame.Parent           = screenGui
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 9)
+
+local frameStroke = Instance.new("UIStroke", mainFrame)
+frameStroke.Color     = Color3.fromRGB(0, 210, 230)
+frameStroke.Thickness = 1.4
+
+-- Header Bar (Tetap tampil saat di-minimize)
+local headerBar = Instance.new("Frame")
+headerBar.Name             = "HeaderBar"
+headerBar.Size             = UDim2.new(1, 0, 0, 32)
+headerBar.BackgroundColor3 = Color3.fromRGB(26, 31, 45)
+headerBar.BorderSizePixel  = 0
+headerBar.Parent           = mainFrame
+Instance.new("UICorner", headerBar).CornerRadius = UDim.new(0, 9)
+
+-- Baris 1 (Header Kiri): Info Live Total Wajib | Mesin | Timer Lift
+infoTextLabel = Instance.new("TextLabel")
+infoTextLabel.Size                   = UDim2.new(1, -64, 1, 0)
+infoTextLabel.Position               = UDim2.new(0, 8, 0, 0)
+infoTextLabel.BackgroundTransparency = 1
+infoTextLabel.Font                   = Enum.Font.GothamBold
+infoTextLabel.TextSize               = 10
+infoTextLabel.TextXAlignment         = Enum.TextXAlignment.Left
+infoTextLabel.TextColor3             = Color3.fromRGB(0, 240, 255)
+infoTextLabel.Text                   = "Wajib: 0  |  Mesin: 0/0  |  Lift: -"
+infoTextLabel.Parent                 = headerBar
+
+-- Tombol Minimize (— / +)
+local minBtn = Instance.new("TextButton")
+minBtn.Name             = "MinimizeBtn"
+minBtn.Size             = UDim2.new(0, 22, 0, 22)
+minBtn.Position         = UDim2.new(1, -52, 0, 5)
+minBtn.BackgroundColor3 = Color3.fromRGB(45, 54, 76)
+minBtn.TextColor3       = Color3.fromRGB(255, 255, 255)
+minBtn.Font             = Enum.Font.GothamBold
+minBtn.TextSize         = 13
+minBtn.Text             = isMinimized and "+" or "—"
+minBtn.Parent           = headerBar
+Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 5)
+
+-- Tombol Close Total [X] (Matikan seluruh proses, loop, ESP, & hapus GUI)
+local closeBtn = Instance.new("TextButton")
+closeBtn.Name             = "CloseBtn"
+closeBtn.Size             = UDim2.new(0, 22, 0, 22)
+closeBtn.Position         = UDim2.new(1, -26, 0, 5)
+closeBtn.BackgroundColor3 = Color3.fromRGB(190, 45, 55)
+closeBtn.TextColor3       = Color3.fromRGB(255, 255, 255)
+closeBtn.Font             = Enum.Font.GothamBold
+closeBtn.TextSize         = 12
+closeBtn.Text             = "X"
+closeBtn.Parent           = headerBar
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 5)
+
+-- Body Container (Disembunyikan saat Minimize)
+local bodyFrame = Instance.new("Frame")
+bodyFrame.Name                   = "BodyFrame"
+bodyFrame.Size                   = UDim2.new(1, 0, 0, 0)
+bodyFrame.AutomaticSize          = Enum.AutomaticSize.Y
+bodyFrame.Position               = UDim2.new(0, 0, 0, 34)
+bodyFrame.BackgroundTransparency = 1
+bodyFrame.Visible                = not isMinimized
+bodyFrame.Parent                 = mainFrame
+
+local bodyPad = Instance.new("UIPadding", bodyFrame)
+bodyPad.PaddingTop    = UDim.new(0, 2)
+bodyPad.PaddingBottom = UDim.new(0, 6)
+
+-- Baris 2 Kiri: Tombol ON/OFF + Status Live
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Size             = UDim2.new(0.62, -6, 0, 42)
+toggleBtn.Position         = UDim2.new(0, 6, 0, 0)
+toggleBtn.BackgroundColor3 = Color3.fromRGB(160, 45, 45)
+toggleBtn.TextColor3       = Color3.fromRGB(255, 255, 255)
+toggleBtn.Font             = Enum.Font.GothamBold
+toggleBtn.TextSize         = 11
+toggleBtn.TextWrapped      = true
+toggleBtn.Text             = "PICKUP: OFF"
+toggleBtn.Parent           = bodyFrame
+Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 6)
+statusTextLabel = toggleBtn
+
+-- Baris 2 Kanan: Tombol Cepat Ganti MinMachinesCompleted (Auto-Sync dengan Config)
+local minMachBtn = Instance.new("TextButton")
+minMachBtn.Size             = UDim2.new(0.38, -8, 0, 42)
+minMachBtn.Position         = UDim2.new(0.62, 2, 0, 0)
+minMachBtn.BackgroundColor3 = Color3.fromRGB(45, 56, 82)
+minMachBtn.TextColor3       = Color3.fromRGB(255, 230, 120)
+minMachBtn.Font             = Enum.Font.GothamBold
+minMachBtn.TextSize         = 10
+minMachBtn.TextWrapped      = true
+minMachBtn.Parent           = bodyFrame
+Instance.new("UICorner", minMachBtn).CornerRadius = UDim.new(0, 6)
+
+local function updateMinMachButtonText()
+    local m = string.lower(tostring(Config.TriggerRules.Mode))
+    if m == "always" or (Config.TriggerRules.MinMachinesCompleted or 0) <= 0 then
+        minMachBtn.Text = "MIN MESIN:\n0 (ALL)"
+    elseif m == "panictime" then
+        minMachBtn.Text = "TRIGGER:\nPANIC"
+    else
+        minMachBtn.Text = "MIN MESIN:\n" .. tostring(Config.TriggerRules.MinMachinesCompleted)
+    end
+end
+updateMinMachButtonText()
+
+-- Baris 3: Daftar Otomatis Config.Pickup.MandatoryList + Sisa Live Per Item
+local mandatoryBox = Instance.new("Frame")
+mandatoryBox.Size             = UDim2.new(1, -12, 0, 0)
+mandatoryBox.AutomaticSize    = Enum.AutomaticSize.Y
+mandatoryBox.Position         = UDim2.new(0, 6, 0, 46)
+mandatoryBox.BackgroundColor3 = Color3.fromRGB(28, 34, 48)
+mandatoryBox.BorderSizePixel  = 0
+mandatoryBox.Parent           = bodyFrame
+Instance.new("UICorner", mandatoryBox).CornerRadius = UDim.new(0, 6)
+
+local mBoxPad = Instance.new("UIPadding", mandatoryBox)
+mBoxPad.PaddingTop    = UDim.new(0, 4)
+mBoxPad.PaddingBottom = UDim.new(0, 4)
+mBoxPad.PaddingLeft   = UDim.new(0, 6)
+mBoxPad.PaddingRight  = UDim.new(0, 6)
+
+mandatoryListLabel = Instance.new("TextLabel")
+mandatoryListLabel.Size                   = UDim2.new(1, 0, 0, 0)
+mandatoryListLabel.AutomaticSize          = Enum.AutomaticSize.Y
+mandatoryListLabel.BackgroundTransparency = 1
+mandatoryListLabel.Font                   = Enum.Font.GothamMedium
+mandatoryListLabel.TextSize               = 10
+mandatoryListLabel.TextWrapped            = true
+mandatoryListLabel.TextXAlignment         = Enum.TextXAlignment.Left
+mandatoryListLabel.TextColor3             = Color3.fromRGB(220, 245, 255)
+mandatoryListLabel.Text                   = getMandatoryBreakdownText()
+mandatoryListLabel.Parent                 = mandatoryBox
+
+local triggerPresets = {
+    { Mode = "Always",       Min = 0 },
+    { Mode = "MachineCount", Min = 1 },
+    { Mode = "MachineCount", Min = 2 },
+    { Mode = "MachineCount", Min = 3 },
+    { Mode = "PanicTime",    Min = 99 },
+}
+local presetIdx = 1
+do
+    local cfgMode = string.lower(tostring(Config.TriggerRules.Mode or "machinecount"))
+    local cfgMin  = Config.TriggerRules.MinMachinesCompleted or 0
+    local found   = false
+
+    for i, p in ipairs(triggerPresets) do
+        local pMode = string.lower(p.Mode)
+        if (cfgMode == "always" or cfgMin <= 0) and pMode == "always" then
+            presetIdx = i
+            found = true
+            break
+        elseif cfgMode == "panictime" and pMode == "panictime" then
+            presetIdx = i
+            found = true
+            break
+        elseif pMode == cfgMode and p.Min == cfgMin then
+            presetIdx = i
+            found = true
+            break
+        end
+    end
+
+    if not found then
+        table.insert(triggerPresets, { Mode = Config.TriggerRules.Mode, Min = cfgMin })
+        presetIdx = #triggerPresets
+    end
+end
+
+minBtn.MouseButton1Click:Connect(function()
+    isMinimized       = not isMinimized
+    bodyFrame.Visible = not isMinimized
+    minBtn.Text       = isMinimized and "+" or "—"
+end)
+
+minMachBtn.MouseButton1Click:Connect(function()
+    presetIdx = (presetIdx % #triggerPresets) + 1
+    local p   = triggerPresets[presetIdx]
+    Config.TriggerRules.Mode                 = p.Mode
+    Config.TriggerRules.MinMachinesCompleted = p.Min
+    updateMinMachButtonText()
+    print(string.format("[SIMPLE PICKUP v3] Trigger diubah -> Mode: %s | MinMesin: %d", p.Mode, p.Min))
+end)
+
+toggleBtn.MouseButton1Click:Connect(function()
+    if isPickupEnabled then
+        isPickupEnabled = false
+        abortMovement   = true
+        releaseControlToPlayer()
+        clearSafeRadiusVisual()
+        toggleBtn.BackgroundColor3 = Color3.fromRGB(160, 45, 45)
+        toggleBtn.Text             = "PICKUP: OFF"
+        task.delay(0.25, function() abortMovement = false end)
+    else
+        abortMovement              = false
+        isPickupEnabled            = true
+        toggleBtn.BackgroundColor3 = Color3.fromRGB(0, 155, 120)
+        toggleBtn.Text             = "PICKUP: ON"
+    end
+end)
+
+_G.__SimplePickupCleanup = function()
+    if _G.__SimplePickupInstance == myInstance then
+        _G.__SimplePickupInstance = nil
+    end
+    isPickupEnabled = false
+    abortMovement   = true
+    releaseControlToPlayer()
+    clearSafeRadiusVisual()
+    if steppedConn then pcall(function() steppedConn:Disconnect() end) end
+    if charAddedConn then pcall(function() charAddedConn:Disconnect() end) end
+    if elevSafetyFloorPart then pcall(function() elevSafetyFloorPart:Destroy() end); elevSafetyFloorPart = nil end
+    clearItemESP()
+    if screenGui and screenGui.Parent then screenGui:Destroy() end
+end
+
+closeBtn.MouseButton1Click:Connect(function()
+    print("[SIMPLE PICKUP v3] Tombol [X] ditekan -> Mematikan seluruh proses & membersihkan GUI tanpa sisa.")
+    pcall(_G.__SimplePickupCleanup)
+end)
+
+if Config.AutoStart then
+    isPickupEnabled            = true
+    toggleBtn.BackgroundColor3 = Color3.fromRGB(0, 155, 120)
+    toggleBtn.Text             = "PICKUP: ON"
+    print(string.format(
+        "[SIMPLE PICKUP v3] Auto-Start aktif! MinMesin: %d | PanicAbort: <=%ds | Total Sleep saat Wajib = 0.",
+        Config.TriggerRules.MinMachinesCompleted,
+        Config.ElevatorSafety.PanicAbortSeconds
+    ))
+end
